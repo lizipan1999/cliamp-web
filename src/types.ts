@@ -6,9 +6,17 @@ export type ThemeId =
   | "nord";
 
 export type RepeatMode = "off" | "all" | "one";
-export type VizMode = "spectrum" | "scope";
-export type LibraryTab = "stations" | "queue";
-export type MobileView = "deck" | "eq" | "library";
+export type VizMode = "bars" | "mirror" | "scope" | "off";
+export type SourcePill = "radio" | "local" | "favorites" | "custom";
+export type FocusPane =
+  | "playlist"
+  | "source"
+  | "volume"
+  | "eq"
+  | "shuffle"
+  | "repeat"
+  | "speed";
+export type OverlayKind = "none" | "help" | "theme" | "radio" | "url" | "viz" | "filter";
 export type PlaybackStatus =
   | "IDLE"
   | "CONNECTING"
@@ -53,9 +61,20 @@ export interface PersistedState {
   shuffle: boolean;
   repeat: RepeatMode;
   viz: VizMode;
-  eqOpen: boolean;
+  speed: number;
+  sourcePill: SourcePill;
   eq: EqState;
   favorites: string[];
   customStations: Station[];
   hiddenBuiltins: string[];
+}
+
+export interface PlaylistItem {
+  id: string;
+  kind: "station" | "track";
+  name: string;
+  detail: string;
+  favorite: boolean;
+  removable: boolean;
+  playing: boolean;
 }

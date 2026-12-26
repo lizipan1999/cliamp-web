@@ -29,6 +29,7 @@ export class AudioEngine {
   private graphReady = false;
   private volume = 0.82;
   private muted = false;
+  private playbackRate = 1;
   private eq: EqState = {
     enabled: true,
     preset: "Flat",
@@ -86,6 +87,11 @@ export class AudioEngine {
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.applyOutput();
+  }
+
+  setPlaybackRate(rate: number): void {
+    this.playbackRate = Math.min(2, Math.max(0.5, rate));
+    this.audio.playbackRate = this.playbackRate;
   }
 
   setEq(eq: EqState): void {
@@ -288,6 +294,7 @@ export class AudioEngine {
     audio.preload = "auto";
     audio.setAttribute("playsinline", "true");
     audio.hidden = true;
+    audio.playbackRate = this.playbackRate;
     if (cors) audio.crossOrigin = "anonymous";
     this.host.append(audio);
     this.bindAudio(audio);
@@ -388,6 +395,7 @@ export class AudioEngine {
       this.audio.muted = this.muted;
       this.audio.volume = this.volume;
     }
+    this.audio.playbackRate = this.playbackRate;
   }
 
   private bindAudio(audio: HTMLAudioElement): void {

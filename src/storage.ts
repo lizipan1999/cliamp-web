@@ -1,5 +1,5 @@
 import { EQ_PRESETS, clampGain } from "./eq";
-import type { EqState, PersistedState, RepeatMode, Station, ThemeId, VizMode } from "./types";
+import type { EqState, PersistedState, RepeatMode, SourcePill, Station, ThemeId, VizMode } from "./types";
 import { THEMES } from "./themes";
 
 const KEY = "cliamp.state.v1";
@@ -17,8 +17,9 @@ export const DEFAULT_STATE: PersistedState = {
   muted: false,
   shuffle: false,
   repeat: "off",
-  viz: "spectrum",
-  eqOpen: true,
+  viz: "bars",
+  speed: 1,
+  sourcePill: "radio",
   eq: DEFAULT_EQ,
   favorites: [],
   customStations: [],
@@ -34,7 +35,23 @@ function isRepeat(value: unknown): value is RepeatMode {
 }
 
 function isViz(value: unknown): value is VizMode {
-  return value === "spectrum" || value === "scope";
+  return value === "bars" || value === "mirror" || value === "scope" || value === "off";
+}
+
+function isSourcePill(value: unknown): value is SourcePill {
+  return value === "radio" || value === "local" || value === "favorites" || value === "custom";
+}
+
+function sanitizeViz(value: unknown): VizMode {
+  if (value === "spectrum") return "bars";
+  if (value === "scope") return "scope";
+  return isViz(value) ? value : DEFAULT_STATE.viz;
+}
+
+function sanitizeSpeed(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 1;
+  const stepped = Math.round(value * 4) / 4;
+  return Math.min(2, Math.max(0.5, stepped));
 }
 
 function sanitizeStation(value: unknown): Station | null {
@@ -65,7 +82,7 @@ export function loadState(): PersistedState {
       if (isTheme(themeOnly)) state.theme = themeOnly;
       return state;
     }
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const parsed = JSON.parse(raw) as Partial<PersistedState> & { viz?: unknown; eqOpen?: unknown };
     const eq = parsed.eq ?? DEFAULT_EQ;
     const gains = Array.isArray(eq.gains) ? eq.gains.slice(0, 10).map(clampGain) : [...DEFAULT_EQ.gains];
     while (gains.length < 10) gains.push(0);
@@ -75,8 +92,9 @@ export function loadState(): PersistedState {
       muted: Boolean(parsed.muted),
       shuffle: Boolean(parsed.shuffle),
       repeat: isRepeat(parsed.repeat) ? parsed.repeat : "off",
-      viz: isViz(parsed.viz) ? parsed.viz : "spectrum",
-      eqOpen: parsed.eqOpen !== false,
+      viz: sanitizeViz(parsed.viz),
+      speed: sanitizeSpeed(parsed.speed),
+      sourcePill: isSourcePill(parsed.sourcePill) ? parsed.sourcePill : "radio",
       eq: {
         enabled: eq.enabled !== false,
         preset: typeof eq.preset === "string" ? eq.preset : "Flat",

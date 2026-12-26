@@ -7,25 +7,34 @@ import {
   statusKey,
   t,
   themeKey,
+  vizKey,
   type Lang,
   type MessageKey,
 } from "./i18n";
 import { looksLikePlaylist, parsePlaylist, safeHttpUrl } from "./playlists";
 import { BUILTIN_STATIONS } from "./stations";
 import { loadState, saveState } from "./storage";
-import { THEMES, nextTheme } from "./themes";
+import { THEMES } from "./themes";
 import type {
-  LibraryTab,
+  FocusPane,
   LocalTrack,
-  MobileView,
+  OverlayKind,
   PlaybackStatus,
+  PlaylistItem,
   RepeatMode,
   SourceKind,
+  SourcePill,
   Station,
+  ThemeId,
+  VizMode,
 } from "./types";
 import { Visualizer } from "./visualizer";
 
 const AUDIO_EXT = /\.(mp3|flac|wav|ogg|oga|m4a|aac|opus|webm)$/i;
+const FOCUS_ORDER: FocusPane[] = ["playlist", "source", "volume", "eq", "shuffle", "repeat", "speed"];
+const SOURCE_PILLS: SourcePill[] = ["radio", "local", "favorites", "custom"];
+const VIZ_MODES: VizMode[] = ["bars", "mirror", "scope", "off"];
+const REPEAT_ORDER: RepeatMode[] = ["off", "all", "one"];
 
 export class CliampApp {
   private root: HTMLElement;
@@ -33,19 +42,27 @@ export class CliampApp {
   private lang: Lang = detectLang();
   private engine!: AudioEngine;
   private visualizer: Visualizer | null = null;
+  private fullVisualizer: Visualizer | null = null;
   private stations: Station[] = [];
   private queue: LocalTrack[] = [];
   private order: number[] = [];
   private source: SourceKind | null = null;
   private stationId: string | null = null;
   private trackId: string | null = null;
-  private tab: LibraryTab = "stations";
-  private mobileView: MobileView = "deck";
-  private favoritesOnly = false;
-  private query = "";
   private stopped = true;
   private listenStarted = 0;
   private listenAccum = 0;
+  private focus: FocusPane = "playlist";
+  private cursor = 0;
+  private eqBand = 0;
+  private overlay: OverlayKind = "none";
+  private overlayCursor = 0;
+  private overlayQuery = "";
+  private filterOpen = false;
+  private query = "";
+  private fullViz = false;
+  private themeBeforePicker: ThemeId = this.state.theme;
+  private vizBeforePicker: VizMode = this.state.viz;
   private statusMessage: { key: MessageKey; vars?: Record<string, string | number> } = { key: "welcome" };
 
   constructor(root: HTMLElement) {
@@ -65,8 +82,8 @@ export class CliampApp {
     this.engine.setVolume(this.state.volume);
     this.engine.setMuted(this.state.muted);
     this.engine.setEq(this.state.eq);
-    const canvas = this.$<HTMLCanvasElement>("#viz");
-    this.visualizer = new Visualizer(canvas);
+    this.engine.setPlaybackRate(this.state.speed);
+    this.visualizer = new Visualizer(this.$("#viz"));
     this.visualizer.setMode(this.state.viz);
     this.visualizer.start();
     this.bind();
@@ -100,283 +117,81 @@ export class CliampApp {
   }
 
   private template(): string {
-    const eqBands = EQ_LABELS.map(
-      (label, index) => `
-        <label class="eq-band">
-          <input type="range" min="-12" max="12" step="0.5" value="0" data-band="${index}" aria-label="${this.tr("hertz", { label })}" />
-          <span>${label}</span>
-        </label>`,
-    ).join("");
-
-    const presets = EQ_PRESET_NAMES.map(
-      (name) => `<option value="${name}">${this.tr(presetKey(name))}</option>`,
-    ).join("");
-    const themes = THEMES.map(
-      (theme) => `<option value="${theme.id}">${this.tr(themeKey(theme.id))}</option>`,
-    ).join("");
-
     return `
-      <div class="shell">
-        <header class="topbar">
-          <div class="brand">
-            <span class="brand-mark">▮▮</span>
-            <div>
-              <strong>CLIAMP</strong>
-              <small id="brand-sub">${this.tr("brandSub")}</small>
-            </div>
-          </div>
-          <div class="top-actions">
-            <button type="button" class="lang-switch" id="btn-lang" aria-label="${this.tr("language")}">
-              <span data-lang="zh">中</span><span>/</span><span data-lang="en">EN</span>
-            </button>
-            <label class="theme-pick">
-              <span id="theme-label">${this.tr("theme")}</span>
-              <select id="theme-select" aria-label="${this.tr("theme")}">${themes}</select>
-            </label>
-            <button type="button" class="ghost" id="btn-help" title="${this.tr("help")}">?</button>
-          </div>
-        </header>
-
-        <nav class="mobile-tabs" aria-label="${this.tr("sections")}">
-          <button type="button" data-view="deck">${this.tr("deck")}</button>
-          <button type="button" data-view="eq">${this.tr("eq")}</button>
-          <button type="button" data-view="library">${this.tr("library")}</button>
-        </nav>
-
-        <main class="layout">
-          <section class="panel deck" data-panel="deck">
-            <div class="titlebar">
-              <span id="label-main">${this.tr("main")}</span>
-              <span id="deck-source">${this.tr("ready")}</span>
-            </div>
-            <div class="lcd">
-              <div class="lcd-row">
-                <span class="status-pill" id="status-pill">${this.tr("statusIdle")}</span>
-                <span class="badge" id="bitrate-badge">-- ${this.tr("kbps")}</span>
-                <span class="badge warn hidden" id="bypass-badge">${this.tr("bypass")}</span>
-              </div>
-              <div class="ticker" id="ticker" aria-live="polite">
-                <span id="ticker-text">${this.tr("idleTicker")}</span>
-              </div>
-              <div class="lcd-row times">
-                <span id="time-elapsed">00:00</span>
-                <span id="time-total">00:00</span>
-              </div>
-              <canvas id="viz" width="640" height="120" aria-label="${this.tr("visualizer")}"></canvas>
-              <div class="viz-tools">
-                <button type="button" class="chip" id="btn-viz">${this.tr("spectrum")}</button>
-                <span class="hint" id="viz-hint">${this.tr("liveFft")}</span>
-              </div>
-            </div>
-
-            <label class="seek-wrap">
-              <span class="sr" id="seek-label">${this.tr("seek")}</span>
-              <input id="seek" type="range" min="0" max="1000" value="0" />
-            </label>
-
-            <div class="transport">
-              <button type="button" class="deck-btn" id="btn-prev" title="${this.tr("prev")}">⏮</button>
-              <button type="button" class="deck-btn play" id="btn-play" title="${this.tr("playPause")}">▶</button>
-              <button type="button" class="deck-btn" id="btn-stop" title="${this.tr("stop")}">■</button>
-              <button type="button" class="deck-btn" id="btn-next" title="${this.tr("next")}">⏭</button>
-            </div>
-
-            <div class="deck-row">
-              <button type="button" class="chip" id="btn-shuffle" title="${this.tr("shuffle")}">${this.tr("shuffle")}</button>
-              <button type="button" class="chip" id="btn-repeat" title="${this.tr("helpRepeat")}">${this.tr("repeatOff")}</button>
-              <button type="button" class="chip" id="btn-mute" title="${this.tr("mute")}">${this.tr("mute")}</button>
-              <label class="vol">
-                <span id="vol-label">${this.tr("vol")}</span>
-                <input id="volume" type="range" min="0" max="100" value="82" />
-              </label>
-            </div>
-            <p class="status-line" id="status-line">${this.tr("welcome")}</p>
+      <div class="tui" id="tui">
+        <div class="topstrip" id="topstrip"></div>
+        <div class="nowline" id="nowline"></div>
+        <pre id="viz" aria-label="${this.tr("visualizer")}"></pre>
+        <div class="seekline" id="seekline"></div>
+        <div class="filterline hidden" id="filter-wrap">
+          <input id="filter" type="search" autocomplete="off" />
+        </div>
+        <div class="panes">
+          <section class="pane" id="pane-playlist" data-focus="playlist">
+            <div class="pane-title"><span id="playlist-title"></span><span id="playlist-meta"></span></div>
+            <div class="list" id="playlist" role="listbox"></div>
           </section>
-
-          <section class="panel eq" data-panel="eq">
-            <div class="titlebar">
-              <span id="label-eq">${this.tr("equalizer")}</span>
-              <button type="button" class="title-btn" id="btn-eq-toggle">${this.tr("hide")}</button>
-            </div>
-            <div class="eq-body" id="eq-body">
-              <div class="eq-toolbar">
-                <button type="button" class="chip" id="btn-eq-on">${this.tr("eqOn")}</button>
-                <label>
-                  <span id="preset-label">${this.tr("preset")}</span>
-                  <select id="eq-preset">${presets}</select>
-                </label>
-                <label class="preamp">
-                  <span id="pre-label">${this.tr("pre")}</span>
-                  <input id="preamp" type="range" min="-12" max="12" step="0.5" value="0" />
-                  <span id="preamp-val">0.0</span>
-                </label>
-              </div>
-              <div class="eq-bands">${eqBands}</div>
-            </div>
+          <section class="pane settings" id="pane-settings">
+            <div class="pane-title"><span id="settings-title"></span><span id="settings-focus"></span></div>
+            <button type="button" class="ctrl" id="ctrl-source" data-focus="source"></button>
+            <div class="pills" id="source-pills"></div>
+            <button type="button" class="ctrl" id="ctrl-volume" data-focus="volume"></button>
+            <button type="button" class="ctrl" id="ctrl-eq" data-focus="eq"></button>
+            <div class="eq-bands" id="eq-bands"></div>
+            <button type="button" class="ctrl" id="ctrl-shuffle" data-focus="shuffle"></button>
+            <button type="button" class="ctrl" id="ctrl-repeat" data-focus="repeat"></button>
+            <button type="button" class="ctrl" id="ctrl-speed" data-focus="speed"></button>
           </section>
-
-          <section class="panel library" data-panel="library">
-            <div class="titlebar">
-              <span id="label-library">${this.tr("library")}</span>
-              <span id="library-count">0</span>
-            </div>
-            <div class="lib-tabs">
-              <button type="button" data-tab="stations">${this.tr("stations")}</button>
-              <button type="button" data-tab="queue">${this.tr("queue")}</button>
-              <button type="button" class="chip" id="btn-fav-filter">${this.tr("favorites")}</button>
-            </div>
-            <div class="lib-tools">
-              <input id="search" type="search" placeholder="${this.tr("searchStations")}" autocomplete="off" />
-            </div>
-            <div class="list" id="station-list" role="listbox" aria-label="${this.tr("radioStations")}"></div>
-            <div class="list hidden" id="queue-list" role="listbox" aria-label="${this.tr("localQueue")}"></div>
-
-            <form class="add-form" id="add-form">
-              <input id="station-name" type="text" maxlength="80" placeholder="${this.tr("stationName")}" />
-              <input id="station-url" type="url" placeholder="${this.tr("streamUrl")}" />
-              <button type="submit" class="chip" id="btn-add">${this.tr("add")}</button>
-            </form>
-            <div class="lib-actions">
-              <button type="button" class="chip" id="btn-open">${this.tr("openFiles")}</button>
-              <button type="button" class="chip" id="btn-import">${this.tr("importPlaylist")}</button>
-              <button type="button" class="chip" id="btn-clear">${this.tr("clearQueue")}</button>
-            </div>
-            <p class="fineprint" id="fineprint">${this.tr("fineprint")}</p>
-            <input id="file-audio" type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.oga,.m4a,.aac,.opus,.webm" multiple hidden />
-            <input id="file-playlist" type="file" accept=".m3u,.m3u8,.pls,audio/x-mpegurl,audio/x-scpls" hidden />
-          </section>
-        </main>
+        </div>
+        <div class="statusline" id="status-line"></div>
+        <div class="hintbar" id="hintbar"></div>
       </div>
-
-      <div class="drop-overlay hidden" id="drop-overlay">${this.tr("drop")}</div>
-
-      <dialog id="help-dialog">
-        <form method="dialog" class="help-card">
-          <h2 id="help-title">${this.tr("keyboard")}</h2>
-          <dl>
-            <div><dt>Space</dt><dd data-help="helpSpace">${this.tr("helpSpace")}</dd></div>
-            <div><dt>n / p</dt><dd data-help="helpNext">${this.tr("helpNext")}</dd></div>
-            <div><dt>↑ / ↓</dt><dd data-help="helpVolume">${this.tr("helpVolume")}</dd></div>
-            <div><dt>← / →</dt><dd data-help="helpSeek">${this.tr("helpSeek")}</dd></div>
-            <div><dt>m</dt><dd data-help="helpMute">${this.tr("helpMute")}</dd></div>
-            <div><dt>s</dt><dd data-help="helpShuffle">${this.tr("helpShuffle")}</dd></div>
-            <div><dt>r</dt><dd data-help="helpRepeat">${this.tr("helpRepeat")}</dd></div>
-            <div><dt>e</dt><dd data-help="helpEq">${this.tr("helpEq")}</dd></div>
-            <div><dt>t</dt><dd data-help="helpTheme">${this.tr("helpTheme")}</dd></div>
-            <div><dt>/</dt><dd data-help="helpSearch">${this.tr("helpSearch")}</dd></div>
-            <div><dt>?</dt><dd data-help="helpHelp">${this.tr("helpHelp")}</dd></div>
-          </dl>
-          <button type="submit" class="chip" id="btn-close-help">${this.tr("close")}</button>
-        </form>
-      </dialog>
+      <div class="drop-overlay hidden" id="drop-overlay"></div>
+      <div class="overlay hidden" id="overlay"></div>
+      <div class="fullviz hidden" id="fullviz">
+        <div class="nowline" id="fullviz-title"></div>
+        <pre id="fullviz-viz"></pre>
+        <div class="hintbar" id="fullviz-hints"></div>
+      </div>
+      <input id="file-audio" type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.oga,.m4a,.aac,.opus,.webm" multiple hidden />
     `;
   }
 
   private bind(): void {
-    this.$("#btn-play").addEventListener("click", () => void this.togglePlay());
-    this.$("#btn-stop").addEventListener("click", () => this.stop());
-    this.$("#btn-prev").addEventListener("click", () => void this.prev());
-    this.$("#btn-next").addEventListener("click", () => void this.next());
-    this.$("#btn-mute").addEventListener("click", () => this.toggleMute());
-    this.$("#btn-shuffle").addEventListener("click", () => this.toggleShuffle());
-    this.$("#btn-repeat").addEventListener("click", () => this.cycleRepeat());
-    this.$("#btn-viz").addEventListener("click", () => this.toggleViz());
-    this.$("#btn-help").addEventListener("click", () => this.toggleHelp());
-    this.$("#btn-lang").addEventListener("click", () => this.toggleLang());
-    this.$("#btn-eq-toggle").addEventListener("click", () => this.toggleEqPanel());
-    this.$("#btn-eq-on").addEventListener("click", () => this.toggleEq());
-    this.$("#btn-fav-filter").addEventListener("click", () => this.toggleFavorites());
-    this.$("#btn-open").addEventListener("click", () => this.$<HTMLInputElement>("#file-audio").click());
-    this.$("#btn-import").addEventListener("click", () => this.$<HTMLInputElement>("#file-playlist").click());
-    this.$("#btn-clear").addEventListener("click", () => this.clearQueue());
-
-    this.$<HTMLSelectElement>("#theme-select").addEventListener("change", (event) => {
-      const value = (event.target as HTMLSelectElement).value;
-      if (THEMES.some((theme) => theme.id === value)) {
-        this.state.theme = value as typeof this.state.theme;
-        this.applyTheme();
-        this.persist();
-        this.renderChrome();
-      }
-    });
-
-    this.$<HTMLInputElement>("#volume").addEventListener("input", (event) => {
-      const value = Number((event.target as HTMLInputElement).value) / 100;
-      this.state.volume = value;
-      this.state.muted = false;
-      this.engine.setVolume(value);
-      this.engine.setMuted(false);
-      this.persist();
-      this.renderChrome();
-    });
-
-    this.$<HTMLInputElement>("#seek").addEventListener("input", (event) => {
-      if (this.source !== "local") return;
-      const duration = this.engine.getDuration();
-      if (!duration) return;
-      const ratio = Number((event.target as HTMLInputElement).value) / 1000;
-      this.engine.seek(duration * ratio);
-      this.renderTime();
-    });
-
-    this.$<HTMLSelectElement>("#eq-preset").addEventListener("change", (event) => {
-      this.applyPreset((event.target as HTMLSelectElement).value);
-    });
-
-    this.$<HTMLInputElement>("#preamp").addEventListener("input", (event) => {
-      this.state.eq.preamp = clampGain(Number((event.target as HTMLInputElement).value));
-      this.state.eq.preset = "Custom";
-      this.engine.setEq(this.state.eq);
-      this.persist();
-      this.renderEq();
-    });
-
-    this.root.querySelectorAll<HTMLInputElement>("[data-band]").forEach((input) => {
-      input.addEventListener("input", () => {
-        const index = Number(input.dataset.band);
-        this.state.eq.gains[index] = clampGain(Number(input.value));
-        this.state.eq.preset = "Custom";
-        this.engine.setEq(this.state.eq);
-        this.persist();
-        this.renderEq();
+    this.$("#pane-playlist").addEventListener("click", () => this.setFocus("playlist"));
+    this.root.querySelectorAll<HTMLElement>("[data-focus]").forEach((node) => {
+      node.addEventListener("click", (event) => {
+        const pane = node.dataset.focus as FocusPane | undefined;
+        if (!pane) return;
+        event.stopPropagation();
+        this.setFocus(pane);
+        if (pane === "shuffle") this.toggleShuffle();
+        if (pane === "repeat") this.cycleRepeat(1);
       });
     });
-
-    this.$<HTMLInputElement>("#search").addEventListener("input", (event) => {
+    this.$("#ctrl-volume").addEventListener("click", (event) => {
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width)));
+      this.setVolume(ratio);
+    });
+    this.$<HTMLInputElement>("#filter").addEventListener("input", (event) => {
       this.query = (event.target as HTMLInputElement).value;
-      this.renderLibrary();
+      this.cursor = 0;
+      this.renderPlaylist();
     });
-
-    this.root.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((button) => {
-      button.addEventListener("click", () => {
-        this.tab = button.dataset.tab === "queue" ? "queue" : "stations";
-        this.renderLibrary();
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((button) => {
-      button.addEventListener("click", () => {
-        this.mobileView = (button.dataset.view as MobileView) || "deck";
-        this.renderChrome();
-      });
-    });
-
-    this.$("#add-form").addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.addFromForm();
-    });
-
     this.$<HTMLInputElement>("#file-audio").addEventListener("change", (event) => {
       const input = event.target as HTMLInputElement;
       if (input.files) this.addFiles(input.files);
       input.value = "";
     });
-
-    this.$<HTMLInputElement>("#file-playlist").addEventListener("change", (event) => {
-      const input = event.target as HTMLInputElement;
-      const file = input.files?.[0];
-      if (file) void this.importPlaylistFile(file);
-      input.value = "";
+    this.$("#seekline").addEventListener("click", (event) => {
+      if (this.source !== "local") return;
+      const duration = this.engine.getDuration();
+      if (!duration) return;
+      const rect = this.$("#seekline").getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width)));
+      this.engine.seek(duration * ratio);
+      this.renderTime();
     });
   }
 
@@ -411,135 +226,314 @@ export class CliampApp {
     const typing =
       target instanceof HTMLInputElement ||
       target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement ||
       (target instanceof HTMLElement && target.isContentEditable);
-    if (typing) {
-      if (event.key === "Escape" && target instanceof HTMLElement) target.blur();
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.handleEscape();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && (event.key === "k" || event.key === "K")) {
+      event.preventDefault();
+      this.toggleHelp();
+      return;
+    }
+    if (typing) return;
+
+    if (this.fullViz) {
+      this.onFullVizKey(event);
+      return;
+    }
+    if (this.overlay !== "none") {
+      this.onOverlayKey(event);
+      return;
+    }
+
+    if (event.key === "Tab") {
+      event.preventDefault();
+      this.cycleFocus(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (event.key === " " || event.key === "Spacebar") {
+      event.preventDefault();
+      void this.togglePlay();
+      return;
+    }
+    if (event.altKey && (event.key === "e" || event.key === "E")) {
+      event.preventDefault();
+      this.cyclePreset(-1);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && (event.key === "v" || event.key === "V")) {
+      event.preventDefault();
+      this.openVizPicker();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
 
     const key = event.key;
-    if (key === " " || key === "Spacebar") {
-      if (target instanceof HTMLElement && target.closest("button, a")) return;
-      event.preventDefault();
-      void this.togglePlay();
-      return;
-    }
-    if (key === "n" || key === "N") {
-      event.preventDefault();
+    if (this.handleFocusedKey(event)) return;
+
+    if (key === "s") {
+      this.stop();
+    } else if (key === ">" || key === ".") {
       void this.next();
-    } else if (key === "p" || key === "P") {
-      event.preventDefault();
+    } else if (key === "<" || key === ",") {
       void this.prev();
-    } else if (key === "ArrowUp") {
-      event.preventDefault();
+    } else if (key === "+" || key === "=") {
       this.nudgeVolume(0.05);
-    } else if (key === "ArrowDown") {
-      event.preventDefault();
+    } else if (key === "-" || key === "_") {
       this.nudgeVolume(-0.05);
-    } else if (key === "ArrowLeft") {
-      event.preventDefault();
-      if (this.source === "local") this.engine.seekBy(-5);
-    } else if (key === "ArrowRight") {
-      event.preventDefault();
-      if (this.source === "local") this.engine.seekBy(5);
-    } else if (key === "m" || key === "M") {
+    } else if (key === "m" || key === "M" || key === "\\") {
       this.toggleMute();
-    } else if (key === "s" || key === "S") {
-      this.toggleShuffle();
-    } else if (key === "r" || key === "R") {
-      this.cycleRepeat();
-    } else if (key === "e" || key === "E") {
-      this.toggleEqPanel();
-    } else if (key === "t" || key === "T") {
-      this.cycleTheme();
-    } else if (key === "/") {
-      event.preventDefault();
-      this.mobileView = "library";
-      this.renderChrome();
-      this.$<HTMLInputElement>("#search").focus();
+    } else if (key === "]" ) {
+      this.nudgeSpeed(0.25);
+    } else if (key === "[") {
+      this.nudgeSpeed(-0.25);
+    } else if (key === "e") {
+      this.cyclePreset(1);
+    } else if (key === "o") {
+      this.openFiles();
+    } else if (key === "u") {
+      this.openUrlPrompt();
+    } else if (key === "R") {
+      this.openRadio();
+    } else if (key === "t") {
+      this.openThemePicker();
+    } else if (key === "v") {
+      this.cycleViz(1);
+    } else if (key === "f") {
+      this.toggleFullViz();
     } else if (key === "?" || (key === "/" && event.shiftKey)) {
       event.preventDefault();
       this.toggleHelp();
-    } else if (key === "Escape") {
-      const dialog = this.$<HTMLDialogElement>("#help-dialog");
-      if (dialog.open) dialog.close();
+    } else if (key === "L") {
+      this.toggleLang();
+    } else if (key === "/") {
+      event.preventDefault();
+      this.openFilter();
+    } else if (key === "z") {
+      this.toggleShuffle();
+    } else if (key === "r") {
+      this.cycleRepeat(1);
+    } else if (event.shiftKey && (key === "ArrowLeft" || key === "ArrowRight") && this.source === "local") {
+      event.preventDefault();
+      this.engine.seekBy(key === "ArrowLeft" ? -30 : 30);
     }
+  }
+
+  private handleFocusedKey(event: KeyboardEvent): boolean {
+    const key = event.key;
+    if (this.focus === "playlist") {
+      if (key === "j" || key === "ArrowDown") {
+        event.preventDefault();
+        this.moveCursor(1);
+        return true;
+      }
+      if (key === "k" || key === "ArrowUp") {
+        event.preventDefault();
+        this.moveCursor(-1);
+        return true;
+      }
+      if (key === "Enter") {
+        event.preventDefault();
+        void this.playCursor();
+        return true;
+      }
+      if (key === "d" || key === "Delete") {
+        this.removeCursor();
+        return true;
+      }
+      if (key === "*" || key === "b") {
+        this.favoriteCursor();
+        return true;
+      }
+      if ((key === "ArrowLeft" || key === "ArrowRight") && this.source === "local") {
+        event.preventDefault();
+        this.engine.seekBy(key === "ArrowLeft" ? -5 : 5);
+        return true;
+      }
+      return false;
+    }
+
+    const left = key === "ArrowLeft" || key === "h" || key === "ArrowDown" || key === "j";
+    const right = key === "ArrowRight" || key === "l" || key === "ArrowUp" || key === "k";
+    if (this.focus === "source") {
+      if (key === "ArrowLeft" || key === "h") {
+        this.cycleSource(-1);
+        return true;
+      }
+      if (key === "ArrowRight" || key === "l") {
+        this.cycleSource(1);
+        return true;
+      }
+      if (key === "Enter") {
+        this.applySource(this.state.sourcePill);
+        return true;
+      }
+    }
+    if (this.focus === "volume") {
+      if (right) {
+        this.nudgeVolume(0.05);
+        return true;
+      }
+      if (left) {
+        this.nudgeVolume(-0.05);
+        return true;
+      }
+    }
+    if (this.focus === "eq") {
+      if (key === "ArrowLeft" || key === "h") {
+        this.eqBand = (this.eqBand + 9) % 10;
+        this.renderSettings();
+        return true;
+      }
+      if (key === "ArrowRight" || key === "l") {
+        this.eqBand = (this.eqBand + 1) % 10;
+        this.renderSettings();
+        return true;
+      }
+      if (key === "ArrowUp" || key === "k") {
+        this.nudgeEq(0.5);
+        return true;
+      }
+      if (key === "ArrowDown" || key === "j") {
+        this.nudgeEq(-0.5);
+        return true;
+      }
+    }
+    if (this.focus === "shuffle") {
+      if (key === "Enter" || left || right || key.startsWith("Arrow") || "hjkl".includes(key)) {
+        this.toggleShuffle();
+        return true;
+      }
+    }
+    if (this.focus === "repeat") {
+      if (key === "Enter" || key === "ArrowRight" || key === "ArrowUp" || key === "l" || key === "k") {
+        this.cycleRepeat(1);
+        return true;
+      }
+      if (key === "ArrowLeft" || key === "ArrowDown" || key === "h" || key === "j") {
+        this.cycleRepeat(-1);
+        return true;
+      }
+    }
+    if (this.focus === "speed") {
+      if (right || key === "]") {
+        this.nudgeSpeed(0.25);
+        return true;
+      }
+      if (left || key === "[") {
+        this.nudgeSpeed(-0.25);
+        return true;
+      }
+    }
+    if (key === "Escape" || key === "Backspace" || key === "b") {
+      this.setFocus("playlist");
+      return true;
+    }
+    return false;
+  }
+
+  private onOverlayKey(event: KeyboardEvent): void {
+    const key = event.key;
+    if (this.overlay === "url") {
+      if (key === "Enter") {
+        event.preventDefault();
+        void this.submitUrl();
+      }
+      return;
+    }
+    if (key === "/" && this.overlay !== "help") {
+      event.preventDefault();
+      this.$<HTMLInputElement>("#overlay-filter")?.focus();
+      return;
+    }
+    const count = this.overlayCount();
+    if (key === "j" || key === "ArrowDown") {
+      event.preventDefault();
+      this.overlayCursor = count === 0 ? 0 : (this.overlayCursor + 1) % count;
+      this.previewOverlay();
+      this.renderOverlay();
+      return;
+    }
+    if (key === "k" || key === "ArrowUp") {
+      event.preventDefault();
+      this.overlayCursor = count === 0 ? 0 : (this.overlayCursor - 1 + count) % count;
+      this.previewOverlay();
+      this.renderOverlay();
+      return;
+    }
+    if (key === "Enter") {
+      event.preventDefault();
+      this.confirmOverlay();
+    }
+  }
+
+  private onFullVizKey(event: KeyboardEvent): void {
+    const key = event.key;
+    if (key === "f" || key === "q") {
+      this.toggleFullViz();
+    } else if (key === "v") {
+      this.cycleViz(1);
+    } else if (key === " " || key === "Spacebar") {
+      event.preventDefault();
+      void this.togglePlay();
+    } else if (key === ">" || key === ".") {
+      void this.next();
+    } else if (key === "<" || key === ",") {
+      void this.prev();
+    } else if (key === "?" ) {
+      this.toggleHelp();
+    } else if (key === "L") {
+      this.toggleLang();
+    }
+  }
+
+  private handleEscape(): void {
+    if (this.overlay !== "none") {
+      this.closeOverlay(true);
+      return;
+    }
+    if (this.fullViz) {
+      this.toggleFullViz();
+      return;
+    }
+    if (this.filterOpen) {
+      this.closeFilter();
+      return;
+    }
+    if (this.focus !== "playlist") this.setFocus("playlist");
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
   }
 
   private toggleLang(): void {
     this.lang = this.lang === "zh" ? "en" : "zh";
     saveLang(this.lang);
     this.applyDocumentLang();
-    this.applyStaticCopy();
     this.renderAll();
   }
 
-  private applyStaticCopy(): void {
-    this.$("#brand-sub").textContent = this.tr("brandSub");
-    this.$("#btn-lang").setAttribute("aria-label", this.tr("language"));
-    this.$("#theme-label").textContent = this.tr("theme");
-    this.$("#theme-select").setAttribute("aria-label", this.tr("theme"));
-    this.$("#btn-help").setAttribute("title", this.tr("help"));
-    this.root.querySelector(".mobile-tabs")?.setAttribute("aria-label", this.tr("sections"));
-    const viewButtons = this.root.querySelectorAll<HTMLButtonElement>("[data-view]");
-    viewButtons.forEach((button) => {
-      const view = button.dataset.view;
-      button.textContent = view === "eq" ? this.tr("eq") : view === "library" ? this.tr("library") : this.tr("deck");
-    });
-    this.$("#label-main").textContent = this.tr("main");
-    this.$("#bypass-badge").textContent = this.tr("bypass");
-    this.$("#viz").setAttribute("aria-label", this.tr("visualizer"));
-    this.$("#seek-label").textContent = this.tr("seek");
-    this.$("#btn-prev").setAttribute("title", this.tr("prev"));
-    this.$("#btn-play").setAttribute("title", this.tr("playPause"));
-    this.$("#btn-stop").setAttribute("title", this.tr("stop"));
-    this.$("#btn-next").setAttribute("title", this.tr("next"));
-    this.$("#btn-shuffle").setAttribute("title", this.tr("shuffle"));
-    this.$("#btn-repeat").setAttribute("title", this.tr("helpRepeat"));
-    this.$("#btn-mute").setAttribute("title", this.tr("mute"));
-    this.$("#vol-label").textContent = this.tr("vol");
-    this.$("#label-eq").textContent = this.tr("equalizer");
-    this.$("#preset-label").textContent = this.tr("preset");
-    this.$("#pre-label").textContent = this.tr("pre");
-    this.$("#label-library").textContent = this.tr("library");
-    this.root.querySelector('[data-tab="stations"]')!.textContent = this.tr("stations");
-    this.root.querySelector('[data-tab="queue"]')!.textContent = this.tr("queue");
-    this.$("#btn-fav-filter").textContent = this.tr("favorites");
-    this.$("#station-list").setAttribute("aria-label", this.tr("radioStations"));
-    this.$("#queue-list").setAttribute("aria-label", this.tr("localQueue"));
-    this.$<HTMLInputElement>("#station-name").placeholder = this.tr("stationName");
-    this.$<HTMLInputElement>("#station-url").placeholder = this.tr("streamUrl");
-    this.$("#btn-add").textContent = this.tr("add");
-    this.$("#btn-open").textContent = this.tr("openFiles");
-    this.$("#btn-import").textContent = this.tr("importPlaylist");
-    this.$("#btn-clear").textContent = this.tr("clearQueue");
-    this.$("#fineprint").textContent = this.tr("fineprint");
-    this.$("#drop-overlay").textContent = this.tr("drop");
-    this.$("#help-title").textContent = this.tr("keyboard");
-    this.$("#btn-close-help").textContent = this.tr("close");
-    this.root.querySelectorAll<HTMLElement>("[data-help]").forEach((node) => {
-      const key = node.dataset.help as MessageKey | undefined;
-      if (key) node.textContent = this.tr(key);
-    });
-    this.root.querySelectorAll<HTMLOptionElement>("#theme-select option").forEach((option) => {
-      option.textContent = this.tr(themeKey(option.value));
-    });
-    this.root.querySelectorAll<HTMLOptionElement>("#eq-preset option").forEach((option) => {
-      option.textContent = this.tr(presetKey(option.value));
-    });
-    this.root.querySelectorAll<HTMLInputElement>("[data-band]").forEach((input) => {
-      const index = Number(input.dataset.band);
-      input.setAttribute("aria-label", this.tr("hertz", { label: EQ_LABELS[index] ?? "" }));
-    });
+  private setFocus(pane: FocusPane): void {
+    this.focus = pane;
+    this.renderFocus();
+  }
+
+  private cycleFocus(delta: number): void {
+    const index = FOCUS_ORDER.indexOf(this.focus);
+    this.focus = FOCUS_ORDER[(index + delta + FOCUS_ORDER.length) % FOCUS_ORDER.length] ?? "playlist";
+    this.renderFocus();
   }
 
   private async togglePlay(): Promise<void> {
     await this.engine.unlock();
     const audio = this.engine.audio;
     if (!this.source) {
-      if (this.queue.length > 0) await this.playQueueIndex(this.order[0] ?? 0);
+      const items = this.playlistItems();
+      const item = items[this.cursor] ?? items[0];
+      if (item) await this.playItem(item);
+      else if (this.queue.length > 0) await this.playQueueIndex(this.order[0] ?? 0);
       else if (this.stations[0]) await this.playStation(this.stations[0].id);
       return;
     }
@@ -576,7 +570,7 @@ export class CliampApp {
   }
 
   private async next(): Promise<void> {
-    if (this.source === "local" || (this.source === null && this.tab === "queue")) {
+    if (this.source === "local" || (this.source === null && this.state.sourcePill === "local")) {
       await this.stepQueue(1);
       return;
     }
@@ -639,16 +633,13 @@ export class CliampApp {
     this.stopped = false;
     this.listenStarted = Date.now();
     this.listenAccum = 0;
-    this.tab = "stations";
+    this.engine.setPlaybackRate(1);
     this.setStatus("connectingTo", { name: station.name });
     this.renderAll();
     this.updateMediaSession(station.name, this.tr("radio"));
     await this.engine.loadAndPlay({ urls: station.urls, live: true, preferCors: true });
     if (this.engine.getError()) this.setStatus(this.errorKey(this.engine.getError(), "streamError"));
     else this.statusMessage = { key: "welcome" };
-    if (!this.engine.getError()) {
-      this.$("#status-line").textContent = `${station.name} · ${this.stationGenre(station)}`;
-    }
     this.renderTransport();
   }
 
@@ -664,13 +655,24 @@ export class CliampApp {
     this.trackId = track.id;
     this.stationId = null;
     this.stopped = false;
-    this.tab = "queue";
+    this.engine.setPlaybackRate(this.state.speed);
     this.setStatus("playingTrack", { name: track.name });
     this.renderAll();
     this.updateMediaSession(track.name, this.tr("local"));
     await this.engine.loadAndPlay({ urls: [track.url], live: false, preferCors: false });
+    this.engine.setPlaybackRate(this.state.speed);
     if (this.engine.getError()) this.setStatus(this.errorKey(this.engine.getError(), "fileError"));
     this.renderTransport();
+  }
+
+  private async playItem(item: PlaylistItem): Promise<void> {
+    if (item.kind === "track") await this.playTrack(item.id);
+    else await this.playStation(item.id);
+  }
+
+  private async playCursor(): Promise<void> {
+    const item = this.playlistItems()[this.cursor];
+    if (item) await this.playItem(item);
   }
 
   private addFiles(fileList: FileList | File[]): void {
@@ -686,21 +688,12 @@ export class CliampApp {
       });
     }
     this.rebuildOrder();
-    this.tab = "queue";
-    this.mobileView = "library";
+    this.state.sourcePill = "local";
+    this.persist();
+    this.cursor = Math.max(0, this.playlistItems().length - files.length);
     this.setStatus(files.length === 1 ? "addedFiles" : "addedFilesPlural", { count: files.length });
     this.renderAll();
     if (!this.source) void this.playQueueIndex(this.order[0] ?? 0);
-  }
-
-  private clearQueue(): void {
-    if (this.source === "local") this.stop();
-    for (const track of this.queue) URL.revokeObjectURL(track.url);
-    this.queue = [];
-    this.order = [];
-    this.trackId = null;
-    if (this.source === "local") this.source = null;
-    this.renderAll();
   }
 
   private removeTrack(id: string): void {
@@ -719,6 +712,7 @@ export class CliampApp {
         void this.playQueueIndex(Math.min(index, this.queue.length - 1));
       }
     }
+    this.cursor = Math.min(this.cursor, Math.max(0, this.playlistItems().length - 1));
     this.renderAll();
   }
 
@@ -741,14 +735,13 @@ export class CliampApp {
     }
   }
 
-  private async addFromForm(): Promise<void> {
-    const nameInput = this.$<HTMLInputElement>("#station-name");
-    const urlInput = this.$<HTMLInputElement>("#station-url");
-    const raw = urlInput.value.trim();
+  private async submitUrl(): Promise<void> {
+    const input = this.$<HTMLInputElement>("#url-input");
+    const raw = input.value.trim();
     if (!raw) return;
+    this.closeOverlay(false);
     if (/\.(m3u8?|pls)(\?|$)/i.test(raw) || /\/m3u\//i.test(raw)) {
       await this.importPlaylistUrl(raw);
-      urlInput.value = "";
       return;
     }
     const url = safeHttpUrl(raw);
@@ -756,9 +749,7 @@ export class CliampApp {
       this.setStatus("badUrl");
       return;
     }
-    this.addCustomStation(nameInput.value.trim() || hostLabel(url), url);
-    nameInput.value = "";
-    urlInput.value = "";
+    this.addCustomStation(hostLabel(url), url);
   }
 
   private addCustomStation(name: string, url: string): void {
@@ -773,10 +764,11 @@ export class CliampApp {
     };
     this.state.customStations.push(station);
     this.stations = this.composeStations();
+    this.state.sourcePill = "custom";
     this.persist();
-    this.tab = "stations";
     this.setStatus("addedStation", { name: station.name });
-    this.renderLibrary();
+    this.cursor = Math.max(0, this.playlistItems().length - 1);
+    this.renderAll();
   }
 
   private async importPlaylistUrl(raw: string): Promise<void> {
@@ -823,79 +815,100 @@ export class CliampApp {
       });
     }
     this.stations = this.composeStations();
+    this.state.sourcePill = "custom";
     this.persist();
-    this.tab = "stations";
     this.setStatus(entries.length === 1 ? "importedStreams" : "importedStreamsPlural", { count: entries.length });
-    this.renderLibrary();
+    this.renderAll();
   }
 
   private toggleFavorite(id: string): void {
     const set = new Set(this.state.favorites);
-    if (set.has(id)) set.delete(id);
-    else set.add(id);
+    const station = this.stations.find((item) => item.id === id);
+    if (!station) return;
+    if (set.has(id)) {
+      set.delete(id);
+      this.setStatus("unfavorited", { name: station.name });
+    } else {
+      set.add(id);
+      this.setStatus("favorited", { name: station.name });
+    }
     this.state.favorites = [...set];
     this.persist();
-    this.renderLibrary();
+    this.renderPlaylist();
   }
 
-  private deleteStation(id: string): void {
-    this.state.customStations = this.state.customStations.filter((station) => station.id !== id);
-    this.state.favorites = this.state.favorites.filter((fav) => fav !== id);
+  private favoriteCursor(): void {
+    const item = this.playlistItems()[this.cursor];
+    if (item?.kind === "station") this.toggleFavorite(item.id);
+  }
+
+  private removeCursor(): void {
+    const item = this.playlistItems()[this.cursor];
+    if (!item) return;
+    if (item.kind === "track") {
+      this.setStatus("removedItem", { name: item.name });
+      this.removeTrack(item.id);
+      return;
+    }
+    const station = this.stations.find((entry) => entry.id === item.id);
+    if (!station || station.builtin) {
+      this.setStatus("cannotRemove");
+      return;
+    }
+    this.state.customStations = this.state.customStations.filter((entry) => entry.id !== station.id);
+    this.state.favorites = this.state.favorites.filter((fav) => fav !== station.id);
     this.stations = this.composeStations();
-    if (this.stationId === id) this.stop();
+    if (this.stationId === station.id) this.stop();
     this.persist();
-    this.renderLibrary();
+    this.setStatus("removedItem", { name: station.name });
+    this.cursor = Math.min(this.cursor, Math.max(0, this.playlistItems().length - 1));
+    this.renderAll();
   }
 
   private toggleMute(): void {
     this.state.muted = !this.state.muted;
     this.engine.setMuted(this.state.muted);
     this.persist();
-    this.renderChrome();
+    this.setStatus(this.state.muted ? "mutedOn" : "mutedOff");
+    this.renderSettings();
   }
 
-  private nudgeVolume(delta: number): void {
-    this.state.volume = Math.min(1, Math.max(0, this.state.volume + delta));
+  private setVolume(volume: number): void {
+    this.state.volume = Math.min(1, Math.max(0, volume));
     this.state.muted = false;
     this.engine.setVolume(this.state.volume);
     this.engine.setMuted(false);
     this.persist();
-    this.renderChrome();
+    this.renderSettings();
+  }
+
+  private nudgeVolume(delta: number): void {
+    this.setVolume(this.state.volume + delta);
   }
 
   private toggleShuffle(): void {
     this.state.shuffle = !this.state.shuffle;
     this.rebuildOrder();
     this.persist();
-    this.renderChrome();
+    this.setStatus(this.state.shuffle ? "shuffleOn" : "shuffleOff");
+    this.renderSettings();
+    this.renderPlaylist();
   }
 
-  private cycleRepeat(): void {
-    const order: RepeatMode[] = ["off", "all", "one"];
-    const index = order.indexOf(this.state.repeat);
-    this.state.repeat = order[(index + 1) % order.length] ?? "off";
+  private cycleRepeat(delta: number): void {
+    const index = REPEAT_ORDER.indexOf(this.state.repeat);
+    this.state.repeat = REPEAT_ORDER[(index + delta + REPEAT_ORDER.length) % REPEAT_ORDER.length] ?? "off";
     this.persist();
-    this.renderChrome();
+    this.renderSettings();
   }
 
-  private toggleViz(): void {
-    this.state.viz = this.state.viz === "spectrum" ? "scope" : "spectrum";
-    this.visualizer?.setMode(this.state.viz);
-    this.persist();
-    this.renderChrome();
-  }
-
-  private toggleEq(): void {
-    this.state.eq.enabled = !this.state.eq.enabled;
+  private nudgeEq(delta: number): void {
+    const current = this.state.eq.gains[this.eqBand] ?? 0;
+    this.state.eq.gains[this.eqBand] = clampGain(current + delta);
+    this.state.eq.preset = "Custom";
     this.engine.setEq(this.state.eq);
     this.persist();
-    this.renderEq();
-  }
-
-  private toggleEqPanel(): void {
-    this.state.eqOpen = !this.state.eqOpen;
-    this.persist();
-    this.renderChrome();
+    this.renderSettings();
   }
 
   private applyPreset(name: string): void {
@@ -908,26 +921,206 @@ export class CliampApp {
     }
     this.engine.setEq(this.state.eq);
     this.persist();
-    this.renderEq();
+    this.renderSettings();
   }
 
-  private cycleTheme(): void {
-    this.state.theme = nextTheme(this.state.theme);
-    this.applyTheme();
+  private cyclePreset(delta: number): void {
+    const names = EQ_PRESET_NAMES.filter((name) => name !== "Custom" || this.state.eq.preset === "Custom");
+    const list = names.length > 0 ? names : EQ_PRESET_NAMES;
+    const index = Math.max(0, list.indexOf(this.state.eq.preset));
+    const next = list[(index + delta + list.length) % list.length] ?? "Flat";
+    this.applyPreset(next);
+  }
+
+  private nudgeSpeed(delta: number): void {
+    if (this.source === "radio") {
+      this.setStatus("speedLocalOnly");
+      return;
+    }
+    const next = Math.min(2, Math.max(0.5, Math.round((this.state.speed + delta) * 4) / 4));
+    this.state.speed = next;
+    this.engine.setPlaybackRate(next);
+    this.persist();
+    this.renderSettings();
+  }
+
+  private cycleSource(delta: number): void {
+    const index = SOURCE_PILLS.indexOf(this.state.sourcePill);
+    this.state.sourcePill = SOURCE_PILLS[(index + delta + SOURCE_PILLS.length) % SOURCE_PILLS.length] ?? "radio";
+    this.persist();
+    this.cursor = 0;
+    this.renderAll();
+  }
+
+  private applySource(pill: SourcePill): void {
+    this.state.sourcePill = pill;
+    this.persist();
+    this.cursor = 0;
+    this.renderAll();
+  }
+
+  private cycleViz(delta: number): void {
+    const index = VIZ_MODES.indexOf(this.state.viz);
+    this.state.viz = VIZ_MODES[(index + delta + VIZ_MODES.length) % VIZ_MODES.length] ?? "bars";
+    this.visualizer?.setMode(this.state.viz);
+    this.fullVisualizer?.setMode(this.state.viz === "off" ? "bars" : this.state.viz);
     this.persist();
     this.renderChrome();
   }
 
-  private toggleFavorites(): void {
-    this.favoritesOnly = !this.favoritesOnly;
-    this.tab = "stations";
-    this.renderLibrary();
+  private openFiles(): void {
+    this.$<HTMLInputElement>("#file-audio").click();
+  }
+
+  private openFilter(): void {
+    this.filterOpen = true;
+    this.setFocus("playlist");
+    this.renderChrome();
+    this.$<HTMLInputElement>("#filter").focus();
+  }
+
+  private closeFilter(): void {
+    this.filterOpen = false;
+    this.query = "";
+    this.$<HTMLInputElement>("#filter").value = "";
+    this.$<HTMLInputElement>("#filter").blur();
+    this.cursor = 0;
+    this.renderAll();
+  }
+
+  private openUrlPrompt(): void {
+    this.overlay = "url";
+    this.renderOverlay();
+    this.$<HTMLInputElement>("#url-input")?.focus();
+  }
+
+  private openRadio(): void {
+    this.overlay = "radio";
+    this.overlayCursor = 0;
+    this.overlayQuery = "";
+    this.renderOverlay();
+  }
+
+  private openThemePicker(): void {
+    this.overlay = "theme";
+    this.themeBeforePicker = this.state.theme;
+    this.overlayCursor = Math.max(0, THEMES.findIndex((theme) => theme.id === this.state.theme));
+    this.overlayQuery = "";
+    this.renderOverlay();
+  }
+
+  private openVizPicker(): void {
+    this.overlay = "viz";
+    this.vizBeforePicker = this.state.viz;
+    this.overlayCursor = Math.max(0, VIZ_MODES.indexOf(this.state.viz));
+    this.renderOverlay();
   }
 
   private toggleHelp(): void {
-    const dialog = this.$<HTMLDialogElement>("#help-dialog");
-    if (dialog.open) dialog.close();
-    else dialog.showModal();
+    if (this.overlay === "help") this.closeOverlay(false);
+    else {
+      this.overlay = "help";
+      this.renderOverlay();
+    }
+  }
+
+  private toggleFullViz(): void {
+    this.fullViz = !this.fullViz;
+    const pane = this.$("#fullviz");
+    pane.classList.toggle("hidden", !this.fullViz);
+    if (this.fullViz) {
+      if (!this.fullVisualizer) {
+        this.fullVisualizer = new Visualizer(this.$("#fullviz-viz"));
+        this.fullVisualizer.start();
+      }
+      this.fullVisualizer.setMode(this.state.viz === "off" ? "bars" : this.state.viz);
+      this.fullVisualizer.setAnalyser(this.engine.getAnalyser());
+      this.fullVisualizer.setBypassed(this.engine.isBypassed());
+    }
+    this.renderChrome();
+  }
+
+  private closeOverlay(restore: boolean): void {
+    if (restore && this.overlay === "theme") {
+      this.state.theme = this.themeBeforePicker;
+      this.applyTheme();
+    }
+    if (restore && this.overlay === "viz") {
+      this.state.viz = this.vizBeforePicker;
+      this.visualizer?.setMode(this.state.viz);
+    }
+    this.overlay = "none";
+    this.overlayQuery = "";
+    this.$("#overlay").classList.add("hidden");
+    this.$("#overlay").replaceChildren();
+  }
+
+  private overlayCount(): number {
+    if (this.overlay === "theme") return this.filteredThemes().length;
+    if (this.overlay === "radio") return this.filteredRadio().length;
+    if (this.overlay === "viz") return VIZ_MODES.length;
+    return 0;
+  }
+
+  private previewOverlay(): void {
+    if (this.overlay === "theme") {
+      const theme = this.filteredThemes()[this.overlayCursor];
+      if (theme) {
+        this.state.theme = theme.id;
+        this.applyTheme();
+      }
+    }
+    if (this.overlay === "viz") {
+      const mode = VIZ_MODES[this.overlayCursor];
+      if (mode) {
+        this.state.viz = mode;
+        this.visualizer?.setMode(mode);
+      }
+    }
+  }
+
+  private confirmOverlay(): void {
+    if (this.overlay === "theme") {
+      this.persist();
+      this.closeOverlay(false);
+      this.renderChrome();
+      return;
+    }
+    if (this.overlay === "viz") {
+      this.persist();
+      this.closeOverlay(false);
+      this.renderChrome();
+      return;
+    }
+    if (this.overlay === "radio") {
+      const station = this.filteredRadio()[this.overlayCursor];
+      this.closeOverlay(false);
+      if (station) {
+        this.state.sourcePill = "radio";
+        this.persist();
+        void this.playStation(station.id);
+      }
+    }
+  }
+
+  private filteredThemes() {
+    const q = this.overlayQuery.trim().toLowerCase();
+    return THEMES.filter((theme) => !q || `${theme.label} ${this.tr(themeKey(theme.id))}`.toLowerCase().includes(q));
+  }
+
+  private filteredRadio(): Station[] {
+    const q = this.overlayQuery.trim().toLowerCase();
+    return BUILTIN_STATIONS.filter((station) => {
+      if (!q) return true;
+      return `${station.name} ${station.genre} ${this.stationGenre(station)}`.toLowerCase().includes(q);
+    });
+  }
+
+  private moveCursor(delta: number): void {
+    const items = this.playlistItems();
+    if (items.length === 0) return;
+    this.cursor = (this.cursor + delta + items.length) % items.length;
+    this.renderPlaylist();
   }
 
   private stationGenre(station: Station): string {
@@ -938,7 +1131,10 @@ export class CliampApp {
   private visibleStations(): Station[] {
     const q = this.query.trim().toLowerCase();
     return this.stations.filter((station) => {
-      if (this.favoritesOnly && !this.state.favorites.includes(station.id)) return false;
+      if (this.state.sourcePill === "radio" && !station.builtin) return false;
+      if (this.state.sourcePill === "custom" && station.builtin) return false;
+      if (this.state.sourcePill === "favorites" && !this.state.favorites.includes(station.id)) return false;
+      if (this.state.sourcePill === "local") return false;
       if (!q) return true;
       return `${station.name} ${station.genre} ${this.stationGenre(station)}`.toLowerCase().includes(q);
     });
@@ -948,6 +1144,29 @@ export class CliampApp {
     const q = this.query.trim().toLowerCase();
     if (!q) return this.queue;
     return this.queue.filter((track) => track.name.toLowerCase().includes(q));
+  }
+
+  private playlistItems(): PlaylistItem[] {
+    if (this.state.sourcePill === "local") {
+      return this.visibleQueue().map((track) => ({
+        id: track.id,
+        kind: "track" as const,
+        name: track.name,
+        detail: `${formatBytes(track.size)}`,
+        favorite: false,
+        removable: true,
+        playing: this.source === "local" && this.trackId === track.id,
+      }));
+    }
+    return this.visibleStations().map((station) => ({
+      id: station.id,
+      kind: "station" as const,
+      name: station.name,
+      detail: this.stationGenre(station),
+      favorite: this.state.favorites.includes(station.id),
+      removable: !station.builtin,
+      playing: this.source === "radio" && this.stationId === station.id,
+    }));
   }
 
   private currentStatus(): PlaybackStatus {
@@ -964,208 +1183,371 @@ export class CliampApp {
 
   private renderAll(): void {
     this.renderChrome();
-    this.renderEq();
-    this.renderLibrary();
+    this.renderPlaylist();
+    this.renderSettings();
     this.renderTransport();
     this.renderTime();
     this.renderStatusLine();
+    this.renderFocus();
+    if (this.overlay !== "none") this.renderOverlay();
   }
 
   private renderChrome(): void {
-    this.root.dataset.view = this.mobileView;
-    this.root.dataset.eq = this.state.eqOpen ? "open" : "closed";
-    this.$<HTMLSelectElement>("#theme-select").value = this.state.theme;
-    this.$("#btn-shuffle").classList.toggle("on", this.state.shuffle);
-    this.$("#btn-shuffle").textContent = this.state.shuffle ? this.tr("shuffleOn") : this.tr("shuffle");
-    const repeatLabel =
-      this.state.repeat === "off" ? this.tr("repeatOff") : this.state.repeat === "all" ? this.tr("repeatAll") : this.tr("repeatOne");
-    this.$("#btn-repeat").textContent = repeatLabel;
-    this.$("#btn-repeat").classList.toggle("on", this.state.repeat !== "off");
-    this.$("#btn-mute").textContent = this.state.muted ? this.tr("unmute") : this.tr("mute");
-    this.$("#btn-mute").classList.toggle("on", this.state.muted);
-    this.$<HTMLInputElement>("#volume").value = String(Math.round(this.state.volume * 100));
-    this.$("#btn-viz").textContent = this.state.viz === "spectrum" ? this.tr("spectrum") : this.tr("scope");
-    this.$("#btn-eq-toggle").textContent = this.state.eqOpen ? this.tr("hide") : this.tr("show");
-    this.$("#btn-fav-filter").classList.toggle("on", this.favoritesOnly);
-    this.root.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((button) => {
-      button.classList.toggle("on", button.dataset.view === this.mobileView);
-    });
-    this.root.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((button) => {
-      button.classList.toggle("on", button.dataset.tab === this.tab);
-    });
-    this.root.querySelectorAll<HTMLElement>("#btn-lang [data-lang]").forEach((node) => {
-      node.classList.toggle("on", node.dataset.lang === this.lang);
-    });
-    this.$("#theme-select").setAttribute("title", this.tr(themeKey(this.state.theme)));
+    const tui = this.$("#tui");
+    tui.dataset.viz = this.state.viz;
+    const status = this.currentStatus();
+    this.$("#topstrip").innerHTML = "";
+    const brand = document.createElement("span");
+    brand.textContent = `┌─ ${this.tr("brand")} ─ ${this.tr(statusKey(status))} ─ ${this.tr(themeKey(this.state.theme))} ─ `;
+    const langBtn = document.createElement("button");
+    langBtn.type = "button";
+    langBtn.className = "lang-btn";
+    langBtn.id = "btn-lang";
+    langBtn.textContent = this.lang === "zh" ? "[中/EN]" : "[中/EN]";
+    langBtn.setAttribute("aria-label", this.tr("language"));
+    langBtn.addEventListener("click", () => this.toggleLang());
+    const tail = document.createElement("span");
+    tail.textContent = ` ─ ${this.tr(vizKey(this.state.viz))} ─┐`;
+    this.$("#topstrip").append(brand, langBtn, tail);
+
+    this.$("#drop-overlay").textContent = this.tr("drop");
+    this.$("#viz").setAttribute("aria-label", this.tr("visualizer"));
+    this.$<HTMLInputElement>("#filter").placeholder = this.tr("searchStations");
+    this.$("#filter-wrap").classList.toggle("hidden", !this.filterOpen);
+    this.$("#playlist-title").textContent = `┌─ ${this.tr("playlist")} ─┐`;
+    this.$("#settings-title").textContent = `┌─ ${this.tr("settings")} ─┐`;
+    this.renderHints();
+    this.$("#fullviz-title").textContent = `${this.tr("vizFull")} · ${this.nowPlayingTitle()}`;
+    this.$("#fullviz-hints").textContent = `[f/Esc] ${this.tr("close")}  [v] ${this.tr("hintViz")}  [Space] ${this.tr("hintPlay")}  [L] ${this.tr("hintLang")}`;
   }
 
-  private renderEq(): void {
-    this.$("#btn-eq-on").textContent = this.state.eq.enabled ? this.tr("eqOn") : this.tr("eqOff");
-    this.$("#btn-eq-on").classList.toggle("on", this.state.eq.enabled);
-    this.$<HTMLSelectElement>("#eq-preset").value = this.state.eq.preset;
-    this.$<HTMLInputElement>("#preamp").value = String(this.state.eq.preamp);
-    this.$("#preamp-val").textContent = this.state.eq.preamp.toFixed(1);
-    this.root.querySelectorAll<HTMLInputElement>("[data-band]").forEach((input) => {
-      const index = Number(input.dataset.band);
-      input.value = String(this.state.eq.gains[index] ?? 0);
-      input.disabled = !this.state.eq.enabled;
-    });
+  private renderHints(): void {
+    const hints: { key: string; label: string; run: () => void }[] = [
+      { key: "Space", label: this.tr("hintPlay"), run: () => void this.togglePlay() },
+      { key: "Tab", label: this.tr("hintFocus"), run: () => this.cycleFocus(1) },
+      { key: "j/k", label: this.tr("hintMove"), run: () => this.moveCursor(1) },
+      { key: "o", label: this.tr("hintFiles"), run: () => this.openFiles() },
+      { key: "u", label: this.tr("hintUrl"), run: () => this.openUrlPrompt() },
+      { key: "R", label: this.tr("hintRadio"), run: () => this.openRadio() },
+      { key: "t", label: this.tr("hintTheme"), run: () => this.openThemePicker() },
+      { key: "v", label: this.tr("hintViz"), run: () => this.cycleViz(1) },
+      { key: "L", label: this.tr("hintLang"), run: () => this.toggleLang() },
+      { key: "?", label: this.tr("hintHelp"), run: () => this.toggleHelp() },
+    ];
+    const bar = this.$("#hintbar");
+    bar.replaceChildren();
+    for (const hint of hints) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "hint";
+      button.textContent = `[${hint.key}] ${hint.label}`;
+      button.addEventListener("click", hint.run);
+      bar.append(button);
+    }
   }
 
-  private renderLibrary(): void {
-    const stationList = this.$("#station-list");
-    const queueList = this.$("#queue-list");
-    stationList.classList.toggle("hidden", this.tab !== "stations");
-    queueList.classList.toggle("hidden", this.tab !== "queue");
-    this.$("#search").setAttribute("placeholder", this.tab === "queue" ? this.tr("filterQueue") : this.tr("searchStations"));
+  private renderFocus(): void {
+    this.$("#pane-playlist").classList.toggle("focused", this.focus === "playlist");
+    this.root.querySelectorAll<HTMLElement>(".ctrl").forEach((node) => {
+      node.classList.toggle("focused", node.dataset.focus === this.focus);
+    });
+    const label =
+      this.focus === "playlist"
+        ? this.tr("playlist")
+        : this.focus === "source"
+          ? this.tr("source")
+          : this.focus === "volume"
+            ? this.tr("volume")
+            : this.focus === "eq"
+              ? this.tr("equalizer")
+              : this.focus === "shuffle"
+                ? this.tr("shuffle")
+                : this.focus === "repeat"
+                  ? this.tr("repeat")
+                  : this.tr("speed");
+    this.$("#settings-focus").textContent = `[${this.tr("focused")}: ${label}]`;
+    this.$("#playlist-meta").textContent =
+      this.focus === "playlist" ? `[${this.tr("focused")}]` : this.tr("pos", { index: this.playlistItems().length === 0 ? 0 : this.cursor + 1, total: this.playlistItems().length });
+  }
 
-    if (this.tab === "stations") {
-      const stations = this.visibleStations();
-      this.$("#library-count").textContent = `${stations.length}`;
-      stationList.replaceChildren();
-      if (stations.length === 0) {
-        stationList.append(emptyRow(this.favoritesOnly ? this.tr("noFavorites") : this.tr("noStations")));
-      }
-      for (const station of stations) {
-        stationList.append(this.stationRow(station));
-      }
-    } else {
-      const tracks = this.visibleQueue();
-      this.$("#library-count").textContent = `${this.queue.length}`;
-      queueList.replaceChildren();
-      if (this.queue.length === 0) {
-        queueList.append(emptyRow(this.tr("emptyQueue")));
-      } else if (tracks.length === 0) {
-        queueList.append(emptyRow(this.tr("noTracks")));
-      }
-      tracks.forEach((track, index) => {
-        queueList.append(this.trackRow(track, index));
+  private renderPlaylist(): void {
+    const list = this.$("#playlist");
+    const items = this.playlistItems();
+    if (this.cursor >= items.length) this.cursor = Math.max(0, items.length - 1);
+    list.replaceChildren();
+    if (items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "dim";
+      empty.textContent =
+        this.state.sourcePill === "local"
+          ? this.tr("emptyQueue")
+          : this.state.sourcePill === "favorites"
+            ? this.tr("noFavorites")
+            : this.state.sourcePill === "custom"
+              ? this.tr("noCustom")
+              : this.query
+                ? this.tr("noStations")
+                : this.tr("noStations");
+      if (this.state.sourcePill === "local" && this.query) empty.textContent = this.tr("noTracks");
+      list.append(empty);
+      this.renderFocus();
+      return;
+    }
+    items.forEach((item, index) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "row";
+      row.setAttribute("role", "option");
+      if (index === this.cursor) row.classList.add("cursor");
+      if (item.playing) row.classList.add("playing");
+      const marker = index === this.cursor ? "▶" : item.playing ? "▸" : " ";
+      const fav = item.favorite ? "★" : " ";
+      row.textContent = `${marker} ${String(index + 1).padStart(2, "0")} ${fav} ${item.name}  ${item.detail}`;
+      row.addEventListener("click", () => {
+        this.setFocus("playlist");
+        this.cursor = index;
+        this.renderPlaylist();
+        void this.playItem(item);
       });
-    }
+      list.append(row);
+    });
+    const current = list.querySelector(".cursor");
+    current?.scrollIntoView({ block: "nearest" });
+    this.renderFocus();
   }
 
-  private stationRow(station: Station): HTMLElement {
-    const row = document.createElement("div");
-    row.className = "row";
-    row.setAttribute("role", "option");
-    if (station.id === this.stationId && this.source === "radio") row.classList.add("current");
-    const fav = this.state.favorites.includes(station.id);
-
-    const play = document.createElement("button");
-    play.type = "button";
-    play.className = "row-main";
-    play.innerHTML = `<span class="row-title"></span><span class="row-sub"></span>`;
-    play.querySelector(".row-title")!.textContent = station.name;
-    const bitrate = station.bitrate ? ` · ${station.bitrate} ${this.tr("kbps")}` : "";
-    play.querySelector(".row-sub")!.textContent = `${this.stationGenre(station)}${bitrate}`;
-    play.addEventListener("click", () => void this.playStation(station.id));
-
-    const star = document.createElement("button");
-    star.type = "button";
-    star.className = "icon-btn";
-    star.title = fav ? this.tr("unfavorite") : this.tr("favorite");
-    star.textContent = fav ? "★" : "☆";
-    star.addEventListener("click", () => this.toggleFavorite(station.id));
-
-    row.append(play, star);
-    if (!station.builtin) {
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "icon-btn";
-      del.title = this.tr("deleteStation");
-      del.textContent = "✕";
-      del.addEventListener("click", () => this.deleteStation(station.id));
-      row.append(del);
+  private renderSettings(): void {
+    const mark = (pane: FocusPane) => (this.focus === pane ? "▸" : " ");
+    this.$("#ctrl-source").textContent = `${mark("source")} ${this.tr("source")}  ${this.tr(this.state.sourcePill)}`;
+    const pills = this.$("#source-pills");
+    pills.replaceChildren();
+    for (const pill of SOURCE_PILLS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "pill";
+      button.classList.toggle("on", pill === this.state.sourcePill);
+      button.textContent = this.tr(pill);
+      button.addEventListener("click", () => {
+        this.setFocus("source");
+        this.applySource(pill);
+      });
+      pills.append(button);
     }
-    return row;
+
+    const vol = Math.round(this.state.volume * 100);
+    this.$("#ctrl-volume").textContent = `${mark("volume")} ${this.tr("volume")}  ${meter(this.state.muted ? 0 : this.state.volume)}  ${this.state.muted ? this.tr("mutedOn") : `${vol}%`}`;
+
+    this.$("#ctrl-eq").textContent = `${mark("eq")} ${this.tr("equalizer")}  ${this.tr(presetKey(this.state.eq.preset))}  ${EQ_LABELS[this.eqBand]}Hz ${(this.state.eq.gains[this.eqBand] ?? 0).toFixed(1)}dB`;
+    const bands = this.$("#eq-bands");
+    bands.replaceChildren();
+    EQ_LABELS.forEach((label, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "band";
+      button.classList.toggle("selected", this.focus === "eq" && index === this.eqBand);
+      const gain = this.state.eq.gains[index] ?? 0;
+      button.innerHTML = `<span>${eqGlyph(gain)}</span><small>${label}</small><small>${gain.toFixed(0)}</small>`;
+      button.addEventListener("click", (event) => {
+        this.setFocus("eq");
+        this.eqBand = index;
+        const rect = button.getBoundingClientRect();
+        const up = event.clientY < rect.top + rect.height / 2;
+        this.nudgeEq(up ? 0.5 : -0.5);
+      });
+      bands.append(button);
+    });
+
+    this.$("#ctrl-shuffle").textContent = `${mark("shuffle")} ${this.tr("shuffle")}  ${this.state.shuffle ? this.tr("on") : this.tr("off")}`;
+    const repeatLabel =
+      this.state.repeat === "all" ? this.tr("repeatAll") : this.state.repeat === "one" ? this.tr("repeatOne") : this.tr("repeatOff");
+    this.$("#ctrl-repeat").textContent = `${mark("repeat")} ${this.tr("repeat")}  ${repeatLabel}`;
+    this.$("#ctrl-speed").textContent = `${mark("speed")} ${this.tr("speed")}  ${this.state.speed.toFixed(2)}x`;
   }
 
-  private trackRow(track: LocalTrack, index: number): HTMLElement {
-    const row = document.createElement("div");
-    row.className = "row";
-    if (track.id === this.trackId && this.source === "local") row.classList.add("current");
-    const play = document.createElement("button");
-    play.type = "button";
-    play.className = "row-main";
-    play.innerHTML = `<span class="row-title"></span><span class="row-sub"></span>`;
-    play.querySelector(".row-title")!.textContent = `${index + 1}. ${track.name}`;
-    play.querySelector(".row-sub")!.textContent = `${formatBytes(track.size)} · ${track.type || "audio"}`;
-    play.addEventListener("click", () => void this.playTrack(track.id));
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "icon-btn";
-    del.title = this.tr("removeTrack");
-    del.textContent = "✕";
-    del.addEventListener("click", () => this.removeTrack(track.id));
-    row.append(play, del);
-    return row;
+  private renderOverlay(): void {
+    const host = this.$("#overlay");
+    host.classList.remove("hidden");
+    host.replaceChildren();
+    const card = document.createElement("div");
+    card.className = "overlay-card";
+    host.append(card);
+
+    if (this.overlay === "help") {
+      card.innerHTML = `<h2>${this.tr("keyboard")}</h2>`;
+      const groups: { title: MessageKey; rows: [string, MessageKey][] }[] = [
+        {
+          title: "groupPlayback",
+          rows: [
+            ["Space", "helpSpace"],
+            ["s", "helpStop"],
+            [">  .", "helpNext"],
+            ["<  ,", "helpPrev"],
+            ["← →", "helpSeek"],
+            ["Shift+← →", "helpSeekFar"],
+          ],
+        },
+        {
+          title: "groupFocus",
+          rows: [
+            ["Tab / Shift+Tab", "helpTab"],
+            ["SRC ← → h l", "helpSource"],
+            ["VOL ← → h j k l", "helpVolume"],
+            ["m", "helpMute"],
+            ["EQ ← → / ↑ ↓", "helpEq"],
+            ["e / Alt+E", "helpPreset"],
+            ["SHF Enter", "helpShuffle"],
+            ["RPT Enter / ← →", "helpRepeat"],
+            ["SPD [ ]", "helpSpeed"],
+          ],
+        },
+        {
+          title: "groupNav",
+          rows: [
+            ["j k ↑ ↓", "helpMove"],
+            ["Enter", "helpEnter"],
+            ["/", "helpFilter"],
+            ["d Delete", "helpDelete"],
+            ["*  b", "helpFav"],
+          ],
+        },
+        {
+          title: "groupOverlay",
+          rows: [
+            ["o", "helpFiles"],
+            ["u", "helpUrl"],
+            ["R", "helpRadio"],
+            ["t", "helpTheme"],
+            ["v", "helpViz"],
+            ["Ctrl+V", "helpVizPick"],
+            ["f", "helpFullViz"],
+            ["?  Ctrl+K", "helpHelp"],
+            ["Esc", "helpEsc"],
+          ],
+        },
+        {
+          title: "groupGlobal",
+          rows: [["L  [中/EN]", "helpLang"]],
+        },
+      ];
+      for (const group of groups) {
+        const wrap = document.createElement("div");
+        wrap.className = "overlay-group";
+        wrap.innerHTML = `<strong>${this.tr(group.title)}</strong>`;
+        for (const [keys, label] of group.rows) {
+          const row = document.createElement("div");
+          row.className = "help-row";
+          row.innerHTML = `<dt></dt><dd></dd>`;
+          row.querySelector("dt")!.textContent = keys;
+          row.querySelector("dd")!.textContent = this.tr(label);
+          wrap.append(row);
+        }
+        card.append(wrap);
+      }
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "hint";
+      close.textContent = `[Esc] ${this.tr("close")}`;
+      close.addEventListener("click", () => this.closeOverlay(false));
+      card.append(close);
+      return;
+    }
+
+    if (this.overlay === "url") {
+      card.innerHTML = `<h2>${this.tr("urlPrompt")}</h2>`;
+      const input = document.createElement("input");
+      input.id = "url-input";
+      input.type = "url";
+      input.placeholder = this.tr("urlPrompt");
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void this.submitUrl();
+        }
+      });
+      const hint = document.createElement("p");
+      hint.className = "dim";
+      hint.textContent = this.tr("urlHint");
+      card.append(input, hint);
+      return;
+    }
+
+    const title =
+      this.overlay === "theme" ? this.tr("themePicker") : this.overlay === "viz" ? this.tr("vizPicker") : this.tr("radioBrowser");
+    card.innerHTML = `<h2>${title}</h2>`;
+    if (this.overlay !== "viz") {
+      const filter = document.createElement("input");
+      filter.id = "overlay-filter";
+      filter.type = "search";
+      filter.placeholder = this.overlay === "theme" ? this.tr("filterTheme") : this.tr("filterRadio");
+      filter.value = this.overlayQuery;
+      filter.addEventListener("input", () => {
+        this.overlayQuery = filter.value;
+        this.overlayCursor = 0;
+        this.previewOverlay();
+        this.renderOverlay();
+        this.$<HTMLInputElement>("#overlay-filter")?.focus();
+      });
+      card.append(filter);
+    }
+
+    const rows =
+      this.overlay === "theme"
+        ? this.filteredThemes().map((theme) => this.tr(themeKey(theme.id)))
+        : this.overlay === "viz"
+          ? VIZ_MODES.map((mode) => this.tr(vizKey(mode)))
+          : this.filteredRadio().map((station) => `${station.name}  ${this.stationGenre(station)}`);
+    rows.forEach((label, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "overlay-row";
+      button.classList.toggle("cursor", index === this.overlayCursor);
+      button.textContent = `${index === this.overlayCursor ? "▶" : " "} ${label}`;
+      button.addEventListener("click", () => {
+        this.overlayCursor = index;
+        this.previewOverlay();
+        this.confirmOverlay();
+      });
+      card.append(button);
+    });
+    const hint = document.createElement("p");
+    hint.className = "dim";
+    hint.textContent = `${this.tr("confirm")} · ${this.tr("cancel")}`;
+    card.append(hint);
   }
 
   private renderTransport(): void {
     const status = this.currentStatus();
-    const pill = this.$("#status-pill");
-    pill.textContent = this.tr(statusKey(status));
-    pill.dataset.status = status;
-    const playing = status === "LIVE" || status === "PLAYING";
-    this.$("#btn-play").textContent = playing ? "❚❚" : "▶";
-    this.$("#deck-source").textContent =
-      this.source === "radio" ? this.tr("radio") : this.source === "local" ? this.tr("local") : this.tr("ready");
-
     const title = this.nowPlayingTitle();
-    const ticker = this.$("#ticker-text");
-    ticker.textContent = title;
-    this.$("#ticker").classList.toggle("scroll", title.length > 28);
-
-    const station = this.stations.find((item) => item.id === this.stationId);
-    const bitrate = station?.bitrate
-      ? `${station.bitrate} ${this.tr("kbps")}`
-      : this.source === "local"
-        ? this.tr("file")
-        : `-- ${this.tr("kbps")}`;
-    this.$("#bitrate-badge").textContent = bitrate;
-
+    this.$("#nowline").textContent = `♪ ${title}`;
+    this.$("#nowline").title = title;
+    const playing = status === "LIVE" || status === "PLAYING";
     const bypassed = Boolean(this.source) && this.engine.isBypassed() && !this.engine.audio.paused;
-    this.$("#bypass-badge").classList.toggle("hidden", !bypassed);
-    this.$("#viz-hint").textContent = bypassed
-      ? this.tr("ambientBypass")
-      : this.state.viz === "scope"
-        ? this.tr("oscilloscope")
-        : this.tr("liveFft");
-
     this.visualizer?.setAnalyser(this.engine.getAnalyser());
     this.visualizer?.setBypassed(this.engine.isBypassed());
     this.visualizer?.setPlaying(playing);
     this.visualizer?.setMode(this.state.viz);
-
-    const seek = this.$<HTMLInputElement>("#seek");
-    seek.disabled = this.source !== "local";
-
+    this.fullVisualizer?.setAnalyser(this.engine.getAnalyser());
+    this.fullVisualizer?.setBypassed(this.engine.isBypassed());
+    this.fullVisualizer?.setPlaying(playing);
+    if (bypassed) this.$("#nowline").textContent += `  · ${this.tr("bypass")}`;
     if (status === "ERROR") this.setStatus(this.errorKey(this.engine.getError(), this.source === "local" ? "fileError" : "streamError"));
     else if (this.engine.getError() === "press-play") this.setStatus("pressPlay");
     document.title = this.source ? `${title} · CLIAMP` : "CLIAMP";
-    this.renderLibrary();
+    this.renderChrome();
+    this.renderPlaylist();
     this.renderStatusLine();
   }
 
   private renderTime(): void {
-    if (!this.visualizer) return;
-    const elapsedEl = this.$("#time-elapsed");
-    const totalEl = this.$("#time-total");
-    const seek = this.$<HTMLInputElement>("#seek");
+    const seek = this.$("#seekline");
     if (this.source === "radio") {
-      const elapsed = this.radioElapsed();
-      elapsedEl.textContent = formatTime(elapsed);
-      totalEl.textContent = this.tr("live");
-      seek.value = "0";
+      seek.innerHTML = `<span>${formatTime(this.radioElapsed())}</span><span>${meter(0, 24)}</span><span>${this.tr("live")}</span>`;
       return;
     }
     const current = this.engine.getCurrentTime();
     const duration = this.engine.getDuration();
-    elapsedEl.textContent = formatTime(current);
-    totalEl.textContent = duration ? formatTime(duration) : "00:00";
-    if (duration > 0 && document.activeElement !== seek) {
-      seek.value = String(Math.round((current / duration) * 1000));
-    }
+    const ratio = duration > 0 ? current / duration : 0;
+    seek.innerHTML = `<span>${formatTime(current)}</span><span>${meter(ratio, 24)}</span><span>${duration ? formatTime(duration) : "00:00"}</span>`;
   }
 
   private nowPlayingTitle(): string {
@@ -1214,10 +1596,10 @@ export class CliampApp {
   private renderStatusLine(): void {
     const station = this.stations.find((item) => item.id === this.stationId);
     if (this.statusMessage.key === "welcome" && this.source === "radio" && station && !this.engine.getError()) {
-      this.$("#status-line").textContent = `${station.name} · ${this.stationGenre(station)}`;
+      this.$("#status-line").textContent = `└─ ${station.name} · ${this.stationGenre(station)} ─┘`;
       return;
     }
-    this.$("#status-line").textContent = this.tr(this.statusMessage.key, this.statusMessage.vars);
+    this.$("#status-line").textContent = `└─ ${this.tr(this.statusMessage.key, this.statusMessage.vars)} ─┘`;
   }
 
   private updateMediaSession(title: string, artist: string): void {
@@ -1237,11 +1619,20 @@ export class CliampApp {
   }
 }
 
-function emptyRow(text: string): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "empty";
-  row.textContent = text;
-  return row;
+function meter(ratio: number, width = 18): string {
+  const clamped = Math.min(1, Math.max(0, ratio));
+  const filled = Math.round(clamped * (width - 1));
+  return `${"━".repeat(filled)}●${"─".repeat(Math.max(0, width - 1 - filled))}`;
+}
+
+function eqGlyph(gain: number): string {
+  if (gain > 6) return "█";
+  if (gain > 2) return "▆";
+  if (gain > 0) return "▃";
+  if (gain < -6) return "▁";
+  if (gain < -2) return "▂";
+  if (gain < 0) return "▄";
+  return "▅";
 }
 
 function formatTime(seconds: number): string {

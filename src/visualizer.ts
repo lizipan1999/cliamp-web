@@ -1,25 +1,22 @@
 import type { VizMode } from "./types";
 
+const BLOCKS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+const SCOPE_CHARS = ["─", "▁", "▂", "▃", "▄", "▅", "▆", "▇"];
+
 export class Visualizer {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private target: HTMLElement;
   private analyser: AnalyserNode | null = null;
-  private mode: VizMode = "spectrum";
+  private mode: VizMode = "bars";
   private playing = false;
   private bypassed = false;
-  private peaks: number[] = [];
   private frame = 0;
   private raf = 0;
   private freq = new Uint8Array(1024);
   private time = new Uint8Array(2048);
+  private last = "";
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas is unavailable.");
-    this.ctx = ctx;
-    this.resize();
-    window.addEventListener("resize", () => this.resize());
+  constructor(target: HTMLElement) {
+    this.target = target;
   }
 
   setAnalyser(analyser: AnalyserNode | null): void {
@@ -28,6 +25,7 @@ export class Visualizer {
 
   setMode(mode: VizMode): void {
     this.mode = mode;
+    this.last = "";
   }
 
   setPlaying(playing: boolean): void {
@@ -47,34 +45,23 @@ export class Visualizer {
     this.raf = requestAnimationFrame(tick);
   }
 
-  resize(): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(1, Math.floor(rect.width * dpr));
-    const height = Math.max(1, Math.floor(rect.height * dpr));
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-    }
-  }
-
   private draw(): void {
     this.frame += 1;
-    this.resize();
-    const { width, height } = this.canvas;
-    const styles = getComputedStyle(document.documentElement);
-    const bg = styles.getPropertyValue("--lcd-bg").trim() || "#101018";
-    const fg = styles.getPropertyValue("--lcd-fg").trim() || "#9ece6a";
-    const accent = styles.getPropertyValue("--accent").trim() || "#7aa2f7";
-    const dim = styles.getPropertyValue("--lcd-dim").trim() || "#3b4261";
-
-    this.ctx.fillStyle = bg;
-    this.ctx.fillRect(0, 0, width, height);
-
-    if (this.mode === "scope") {
-      this.drawScope(width, height, fg, dim);
+    const cols = Math.max(16, Math.floor(this.target.clientWidth / 8) || 48);
+    const rows = Math.max(3, Math.floor(this.target.clientHeight / 16) || 5);
+    let text = "";
+    if (this.mode === "off") {
+      text = Array.from({ length: rows }, () => " ".repeat(cols)).join("\n");
+    } else if (this.mode === "scope") {
+      text = this.renderScope(cols, rows);
+    } else if (this.mode === "mirror") {
+      text = this.renderMirror(cols, rows);
     } else {
-      this.drawSpectrum(width, height, fg, accent, dim);
+      text = this.renderBars(cols, rows);
+    }
+    if (text !== this.last) {
+      this.target.textContent = text;
+      this.last = text;
     }
   }
 
@@ -112,66 +99,68 @@ export class Visualizer {
     return values;
   }
 
-  private drawSpectrum(width: number, height: number, fg: string, accent: string, dim: string): void {
-    const bars = width < 420 ? 24 : 40;
-    const values = this.sampleSpectrum(bars);
-    if (this.peaks.length !== bars) this.peaks = new Array(bars).fill(0);
-    const gap = Math.max(1, Math.floor(width * 0.006));
-    const barWidth = (width - gap * (bars + 1)) / bars;
-
-    for (let i = 0; i < bars; i += 1) {
-      const value = values[i] ?? 0;
-      this.peaks[i] = Math.max(value, (this.peaks[i] ?? 0) - 0.018);
-      const barHeight = Math.max(2, value * (height - 8));
-      const x = gap + i * (barWidth + gap);
-      const y = height - barHeight - 3;
-      const gradient = this.ctx.createLinearGradient(0, height, 0, 0);
-      gradient.addColorStop(0, fg);
-      gradient.addColorStop(1, accent);
-      this.ctx.fillStyle = gradient;
-      this.ctx.fillRect(x, y, barWidth, barHeight);
-      const peakY = height - (this.peaks[i] ?? 0) * (height - 8) - 4;
-      this.ctx.fillStyle = dim;
-      this.ctx.fillRect(x, peakY, barWidth, 2);
+  private renderBars(cols: number, rows: number): string {
+    const values = this.sampleSpectrum(cols);
+    const lines: string[] = [];
+    for (let row = 0; row < rows; row += 1) {
+      const fromBottom = rows - 1 - row;
+      let line = "";
+      for (let i = 0; i < cols; i += 1) {
+        const filled = (values[i] ?? 0) * rows;
+        if (filled >= fromBottom + 1) line += "█";
+        else if (filled > fromBottom) {
+          const frac = filled - fromBottom;
+          line += BLOCKS[Math.max(1, Math.min(8, Math.round(frac * 8)))] ?? "▄";
+        } else line += " ";
+      }
+      lines.push(line);
     }
+    return lines.join("\n");
   }
 
-  private drawScope(width: number, height: number, fg: string, dim: string): void {
-    this.ctx.strokeStyle = dim;
-    this.ctx.lineWidth = 1;
-    this.ctx.beginPath();
-    this.ctx.moveTo(0, height / 2);
-    this.ctx.lineTo(width, height / 2);
-    this.ctx.stroke();
-
-    this.ctx.strokeStyle = fg;
-    this.ctx.lineWidth = Math.max(1.5, width / 480);
-    this.ctx.beginPath();
-
-    if (this.analyser && !this.bypassed && this.playing) {
-      if (this.time.length !== this.analyser.fftSize) {
-        this.time = new Uint8Array(this.analyser.fftSize);
+  private renderMirror(cols: number, rows: number): string {
+    const values = this.sampleSpectrum(cols);
+    const mid = (rows - 1) / 2;
+    const lines: string[] = [];
+    for (let row = 0; row < rows; row += 1) {
+      let line = "";
+      for (let i = 0; i < cols; i += 1) {
+        const reach = (values[i] ?? 0) * mid;
+        const dist = Math.abs(row - mid);
+        if (dist <= reach) line += dist > reach - 0.6 ? "▄" : "█";
+        else line += row === Math.round(mid) ? "─" : " ";
       }
-      this.analyser.getByteTimeDomainData(this.time);
-      for (let i = 0; i < this.time.length; i += 1) {
-        const x = (i / (this.time.length - 1)) * width;
-        const y = ((this.time[i] ?? 128) / 255) * height;
-        if (i === 0) this.ctx.moveTo(x, y);
-        else this.ctx.lineTo(x, y);
-      }
-    } else {
-      const t = this.frame / 10;
-      for (let x = 0; x < width; x += 1) {
-        const n = x / width;
-        const amp = this.playing ? height * 0.28 : height * 0.04;
-        const y =
-          height / 2 +
-          Math.sin(n * 18 + t) * amp * 0.6 +
-          Math.sin(n * 41 + t * 1.7) * amp * 0.25;
-        if (x === 0) this.ctx.moveTo(x, y);
-        else this.ctx.lineTo(x, y);
-      }
+      lines.push(line);
     }
-    this.ctx.stroke();
+    return lines.join("\n");
+  }
+
+  private renderScope(cols: number, rows: number): string {
+    const grid = Array.from({ length: rows }, () => Array.from({ length: cols }, () => " "));
+    const mid = Math.floor(rows / 2);
+    for (let x = 0; x < cols; x += 1) grid[mid]![x] = "─";
+
+    const sampleAt = (index: number): number => {
+      if (this.analyser && !this.bypassed && this.playing) {
+        if (this.time.length !== this.analyser.fftSize) {
+          this.time = new Uint8Array(this.analyser.fftSize);
+        }
+        this.analyser.getByteTimeDomainData(this.time);
+        const at = Math.floor((index / Math.max(1, cols - 1)) * (this.time.length - 1));
+        return ((this.time[at] ?? 128) - 128) / 128;
+      }
+      const t = this.frame / 10;
+      const n = index / Math.max(1, cols - 1);
+      if (!this.playing) return 0.04 * Math.sin(n * 10 + t);
+      return 0.55 * Math.sin(n * 18 + t) + 0.22 * Math.sin(n * 41 + t * 1.7);
+    };
+
+    for (let x = 0; x < cols; x += 1) {
+      const value = Math.max(-1, Math.min(1, sampleAt(x)));
+      const y = Math.round((1 - (value + 1) / 2) * (rows - 1));
+      const row = Math.max(0, Math.min(rows - 1, y));
+      grid[row]![x] = SCOPE_CHARS[Math.min(SCOPE_CHARS.length - 1, Math.abs(row - mid))] ?? "▄";
+    }
+    return grid.map((line) => line.join("")).join("\n");
   }
 }

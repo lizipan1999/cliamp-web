@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文)
 
-CLIAMP Web is a browser music player inspired by [Cliamp](https://cliamp.stream/), Omarchy's retro terminal player, and the Winamp 2.x deck. It plays internet radio and local audio directly in the page, with a monospace LCD layout, a 10-band equalizer, and a spectrum visualizer.
+CLIAMP Web is a full-viewport terminal music player for the browser. Opening the page shows a Cliamp-style TUI: monospace type, Unicode box titles, a playlist cursor, a settings pane, a block visualizer, and a bottom key-hint bar. It plays internet radio and local audio with the same keyboard-first interaction model as [Cliamp](https://cliamp.stream/).
 
 Audio stays in the browser. There is no account, backend, or install step beyond a local dev server.
 
@@ -10,13 +10,14 @@ Repository: [https://github.com/lizipan1999/cliamp-web](https://github.com/lizip
 
 ## Features
 
-- **Bilingual interface.** Switch instantly with **中 / EN**. The choice is saved in `localStorage`. If nothing is saved, a `zh-*` browser language opens in Simplified Chinese; otherwise the player opens in English.
-- **Built-in stations.** HTTPS streams for SomaFM Groove Salad, Drone Zone, Space Station Soma, DEF CON Radio, Lush, Vaporwaves, and Suburbs of Goa, plus freeCodeCamp Code Radio. Status badges show `CONNECTING`, `LIVE`, `PAUSED`, and `ERROR`.
-- **Custom streams and playlists.** Add or delete a stream URL, import an `.m3u` / `.pls` file, or fetch a playlist URL. Custom stations and favorites stay in `localStorage`.
-- **Local files and queue.** Drag and drop or pick MP3, FLAC, WAV, OGG, M4A, Opus, and WebM files. Play, skip, remove, clear, shuffle, repeat, and filter the queue.
-- **Web Audio engine.** A real 10-band `BiquadFilterNode` equalizer from 60 Hz to 16 kHz, with presets, plus a canvas spectrum analyzer and oscilloscope. Local files and CORS-enabled streams run through the equalizer and FFT. If a remote stream blocks CORS, playback falls back to a plain `<audio>` element so the stream still plays, the visualizer switches to an ambient animation, and the deck shows that EQ/FFT is bypassed.
-- **Five themes.** Tokyo Night, Classic Winamp, Catppuccin Mocha, Gruvbox Dark, and Nord. Press `t` or use the theme menu. The theme is saved in `localStorage`.
-- **Desktop and mobile.** The deck, equalizer, and library sit side by side on a wide screen and become touch-friendly tabs on a narrow screen.
+- **Authentic Cliamp TUI.** The window is a `100dvh × 100vw` terminal: `┌─ Playlist ─┐` panes, inverse-video cursor `▶`, progress meter `━━━━●────`, Unicode spectrum `▁▂▃▄▅▆▇█`, and a compact hint bar.
+- **Keyboard-first, touch-friendly.** `Tab` cycles Playlist → Source → Volume → EQ → Shuffle → Repeat → Speed. Every row, pill, EQ band, and hint is also clickable.
+- **Bilingual interface.** On first visit, any `zh-*` entry in `navigator.languages` / `navigator.language` opens Simplified Chinese; otherwise the player opens in English. Press `L` or `[中/EN]` to toggle. The manual choice is saved in `localStorage`.
+- **Built-in stations.** HTTPS streams for SomaFM Groove Salad, Drone Zone, Space Station Soma, DEF CON Radio, Lush, Vaporwaves, and Suburbs of Goa, plus freeCodeCamp Code Radio.
+- **Custom streams and playlists.** Press `u` to add a stream URL or `.m3u` / `.pls` address. Custom stations and favorites stay in `localStorage`.
+- **Local files and queue.** Press `o` or drag files onto the terminal. Supports MP3, FLAC, WAV, OGG, M4A, Opus, and WebM.
+- **Web Audio engine.** A real 10-band equalizer from 60 Hz to 16 kHz, FFT visualizer, and automatic fallback when a radio stream blocks CORS.
+- **Five themes.** Tokyo Night, Classic Winamp, Catppuccin Mocha, Gruvbox Dark, and Nord. Press `t` for the theme picker with live preview.
 
 ## Built-in stations
 
@@ -33,26 +34,46 @@ Repository: [https://github.com/lizipan1999/cliamp-web](https://github.com/lizip
 
 ## Themes
 
-Tokyo Night, Classic Winamp, Catppuccin Mocha, Gruvbox Dark, and Nord. Cycle them with `t` or the theme menu.
+Tokyo Night, Classic Winamp, Catppuccin Mocha, Gruvbox Dark, and Nord.
 
 ## Keyboard shortcuts
 
-Shortcuts are ignored while you are typing in a field.
+Shortcuts follow Cliamp. They are ignored while you type in a field, except `Esc` and `Ctrl+K`.
 
 | Key | Action |
 | --- | --- |
+| `Tab` / `Shift+Tab` | Cycle Playlist → Source → Volume → EQ → Shuffle → Repeat → Speed |
+| `j` `k` / `↑` `↓` | Move playlist cursor (wraps) |
+| `Enter` | Play the selected item |
+| `/` | Filter the playlist |
+| `d` / `Delete` | Remove a custom or local item |
+| `*` / `b` | Toggle favorite |
 | `Space` | Play / Pause |
-| `n` / `p` | Next / Previous track or station |
-| `↑` / `↓` | Volume up / down |
-| `←` / `→` | Seek −5s / +5s for local files |
-| `m` | Mute / Unmute |
-| `s` | Toggle shuffle |
-| `r` | Cycle repeat: off / all / one |
-| `e` | Show or hide the equalizer |
-| `t` | Cycle theme |
-| `/` | Focus search |
-| `?` | Open or close the shortcut help |
-| `Esc` | Close the shortcut help |
+| `s` | Stop |
+| `>` `.` | Next track or station |
+| `<` `,` | Previous; restart a local track after 3 seconds |
+| `←` `→` | Seek −/+5s when Playlist is focused |
+| `Shift+←` `Shift+→` | Seek −/+30s |
+| `o` | Open local audio files |
+| `u` | Add a stream URL or playlist |
+| `R` | Open the radio browser |
+| `e` / `Alt+E` | Cycle EQ preset forward / backward |
+| `t` | Theme picker (`j`/`k` preview, `Enter` confirm, `Esc` cancel) |
+| `v` / `Ctrl+V` | Cycle visualizer / open visualizer picker |
+| `f` | Full-screen visualizer |
+| `L` | Switch Simplified Chinese / English |
+| `?` / `Ctrl+K` | Open the keymap |
+
+Focused controls:
+
+| Control | Keys |
+| --- | --- |
+| Source | `←` `→` / `h` `l` switch Radio / Local / Favorites / Custom |
+| Volume | `→` `↑` `l` `k` raise, `←` `↓` `h` `j` lower, `m` mute |
+| EQ | `←` `→` / `h` `l` select a band, `↑` `↓` / `k` `j` adjust gain |
+| Shuffle | `Enter` or any arrow / `h j k l` toggles |
+| Repeat | `Enter` or `→` `↑` `l` `k` cycles Off / All / One; reverse keys go backward |
+| Speed | `→` `↑` `l` `k` / `]` +0.25x, `←` `↓` `h` `j` / `[` −0.25x for local tracks (0.5x–2.0x) |
 
 ## Development
 
@@ -86,7 +107,7 @@ SomaFM streams are for personal listening. See [SomaFM](https://somafm.com/) and
 
 # 简体中文
 
-CLIAMP Web 是一款浏览器音乐播放器，灵感来自 Omarchy 的复古终端播放器 [Cliamp](https://cliamp.stream/) 和 Winamp 2.x 主机面板。它可以在页面里直接播放网络电台和本地音频，界面是等宽字体的液晶布局，并带有 10 段均衡器和频谱可视化。
+CLIAMP Web 是一款铺满浏览器窗口的终端音乐播放器。打开页面后看到的是 Cliamp 风格的 TUI：等宽字体、Unicode 框线标题、播放列表光标、设置栏、块状可视化和底部快捷键提示。网络电台和本地音频都在页面里播放，操作逻辑与 [Cliamp](https://cliamp.stream/) 一致。
 
 音频只在浏览器中播放。不需要账号或后端，本地开发只需启动开发服务器。
 
@@ -94,13 +115,14 @@ CLIAMP Web 是一款浏览器音乐播放器，灵感来自 Omarchy 的复古终
 
 ## 功能
 
-- **中英双语。** 用顶部的 **中 / EN** 即时切换，选择保存在 `localStorage`。如果还没有保存过语言，浏览器语言为 `zh-*` 时默认简体中文，否则默认英文。
-- **内置电台。** 通过 HTTPS 播放 SomaFM 的 Groove Salad、Drone Zone、Space Station Soma、DEF CON Radio、Lush、Vaporwaves、Suburbs of Goa，以及 freeCodeCamp Code Radio。状态会显示连接中、直播、暂停和错误。
-- **自定义音频流和播放列表。** 可以添加或删除音频流地址，导入 `.m3u` / `.pls` 文件，或读取播放列表网址。自定义电台和收藏保存在 `localStorage`。
-- **本地文件和队列。** 拖放或选择 MP3、FLAC、WAV、OGG、M4A、Opus、WebM。支持播放、切歌、移除、清空、随机、循环和筛选队列。
-- **Web Audio 引擎。** 真正的 10 段 `BiquadFilterNode` 均衡器，频率从 60 Hz 到 16 kHz，带预设，并提供画布频谱和示波器。本地文件和支持 CORS 的音频流会经过均衡器和 FFT。如果远程电台不允许 CORS，播放会回退到普通 `<audio>`，保证仍能出声；此时可视化改为环境动画，并提示均衡器和频谱已旁路。
-- **五套主题。** 东京夜、经典 Winamp、Catppuccin 摩卡、Gruvbox 深色、Nord。按 `t` 或使用主题菜单，主题保存在 `localStorage`。
-- **桌面和手机。** 宽屏上主机、均衡器和曲库并排显示；窄屏上改为适合触控的分页。
+- **原汁原味的 Cliamp TUI。** 窗口是 `100dvh × 100vw` 的终端界面：`┌─ 播放列表 ─┐` 分区、反白光标 `▶`、进度条 `━━━━●────`、Unicode 频谱 `▁▂▃▄▅▆▇█`，以及底部快捷键栏。
+- **键盘优先，也可触控。** `Tab` 按 播放列表 → 音源 → 音量 → 均衡 → 随机 → 循环 → 速度 切换焦点。每一行、每个选项、每段均衡和底部提示都可以点击。
+- **中英双语。** 首次访问时，只要 `navigator.languages` / `navigator.language` 里有以 `zh` 开头的语言，就默认简体中文，否则默认英文。按 `L` 或 `[中/EN]` 切换，手动选择保存在 `localStorage`。
+- **内置电台。** 通过 HTTPS 播放 SomaFM 的 Groove Salad、Drone Zone、Space Station Soma、DEF CON Radio、Lush、Vaporwaves、Suburbs of Goa，以及 freeCodeCamp Code Radio。
+- **自定义音频流和播放列表。** 按 `u` 添加音频流地址或 `.m3u` / `.pls`。自定义电台和收藏保存在 `localStorage`。
+- **本地文件和队列。** 按 `o` 或把文件拖进终端窗口。支持 MP3、FLAC、WAV、OGG、M4A、Opus、WebM。
+- **Web Audio 引擎。** 真正的 10 段均衡器（60 Hz 到 16 kHz）、FFT 可视化；电台不允许 CORS 时会自动回退，保证仍能出声。
+- **五套主题。** 东京夜、经典 Winamp、Catppuccin 摩卡、Gruvbox 深色、Nord。按 `t` 打开主题选择，移动光标即可预览。
 
 ## 内置电台
 
@@ -117,26 +139,46 @@ CLIAMP Web 是一款浏览器音乐播放器，灵感来自 Omarchy 的复古终
 
 ## 主题
 
-东京夜、经典 Winamp、Catppuccin 摩卡、Gruvbox 深色、Nord。按 `t` 或使用主题菜单切换。
+东京夜、经典 Winamp、Catppuccin 摩卡、Gruvbox 深色、Nord。
 
 ## 键盘快捷键
 
-在输入框中打字时，这些快捷键不会触发。
+快捷键与 Cliamp 一致。在输入框中打字时不会触发，但 `Esc` 和 `Ctrl+K` 仍然有效。
 
 | 按键 | 作用 |
 | --- | --- |
+| `Tab` / `Shift+Tab` | 循环：播放列表 → 音源 → 音量 → 均衡 → 随机 → 循环 → 速度 |
+| `j` `k` / `↑` `↓` | 移动播放列表光标，首尾相接 |
+| `Enter` | 播放选中项 |
+| `/` | 筛选播放列表 |
+| `d` / `Delete` | 移除自定义或本地项目 |
+| `*` / `b` | 切换收藏 |
 | `Space` | 播放 / 暂停 |
-| `n` / `p` | 下一首 / 上一首，或下一个 / 上一个电台 |
-| `↑` / `↓` | 音量增大 / 减小 |
-| `←` / `→` | 本地文件后退 / 前进 5 秒 |
-| `m` | 静音 / 取消静音 |
-| `s` | 开关随机播放 |
-| `r` | 循环：关 / 全部 / 单曲 |
-| `e` | 显示或隐藏均衡器 |
-| `t` | 切换主题 |
-| `/` | 聚焦搜索 |
-| `?` | 打开或关闭快捷键帮助 |
-| `Esc` | 关闭快捷键帮助 |
+| `s` | 停止 |
+| `>` `.` | 下一首或下一个电台 |
+| `<` `,` | 上一首；本地曲目超过 3 秒则从头播放 |
+| `←` `→` | 播放列表获得焦点时后退 / 前进 5 秒 |
+| `Shift+←` `Shift+→` | 后退 / 前进 30 秒 |
+| `o` | 打开本地音频文件 |
+| `u` | 添加音频流地址或播放列表 |
+| `R` | 打开电台浏览器 |
+| `e` / `Alt+E` | 向前 / 向后切换均衡预设 |
+| `t` | 主题选择（`j`/`k` 预览，`Enter` 确认，`Esc` 取消） |
+| `v` / `Ctrl+V` | 切换可视化 / 打开可视化选择 |
+| `f` | 全屏可视化 |
+| `L` | 切换简体中文 / English |
+| `?` / `Ctrl+K` | 打开快捷键表 |
+
+焦点控件：
+
+| 控件 | 按键 |
+| --- | --- |
+| 音源 | `←` `→` / `h` `l` 切换 电台 / 本地 / 收藏 / 自定义 |
+| 音量 | `→` `↑` `l` `k` 增大，`←` `↓` `h` `j` 减小，`m` 静音 |
+| 均衡 | `←` `→` / `h` `l` 选择频段，`↑` `↓` / `k` `j` 调节增益 |
+| 随机 | `Enter` 或任意方向键 / `h j k l` 开关 |
+| 循环 | `Enter` 或 `→` `↑` `l` `k` 按 关 / 全部 / 单曲 向前切换，反向按键向后切换 |
+| 速度 | 本地曲目用 `→` `↑` `l` `k` / `]` 增加 0.25x，用 `←` `↓` `h` `j` / `[` 减少 0.25x（0.5x–2.0x） |
 
 ## 本地开发
 
