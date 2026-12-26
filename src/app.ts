@@ -309,6 +309,7 @@ export class CliampApp {
     } else if (key === "o") {
       this.openFiles();
     } else if (key === "u") {
+      event.preventDefault();
       this.openUrlPrompt();
     } else if (key === "R") {
       this.openRadio();
@@ -758,7 +759,16 @@ export class CliampApp {
     const raw = input.value.trim();
     if (!raw) return;
     this.closeOverlay(false);
-    if (/\.(m3u8?|pls)(\?|$)/i.test(raw) || /\/m3u\//i.test(raw)) {
+    if (/\.m3u8(\?|$)/i.test(raw)) {
+      const hlsUrl = safeHttpUrl(raw);
+      if (!hlsUrl) {
+        this.setStatus("badUrl");
+        return;
+      }
+      this.addCustomStation(hostLabel(hlsUrl), hlsUrl);
+      return;
+    }
+    if (/\.(m3u|pls)(\?|$)/i.test(raw) || /\/m3u\//i.test(raw)) {
       await this.importPlaylistUrl(raw);
       return;
     }
@@ -801,6 +811,10 @@ export class CliampApp {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const text = await response.text();
       const type = response.headers.get("content-type") ?? "";
+      if (isHlsPlaylist(url, text, type)) {
+        this.addCustomStation(hostLabel(url), url);
+        return;
+      }
       if (!looksLikePlaylist(text, type, url) && safeHttpUrl(url)) {
         this.addCustomStation(hostLabel(url), url);
         return;
@@ -813,6 +827,10 @@ export class CliampApp {
 
   private async importPlaylistFile(file: File): Promise<void> {
     const text = await file.text();
+    if (isHlsPlaylist(file.name, text, file.type)) {
+      this.setStatus("hlsError");
+      return;
+    }
     this.addPlaylistEntries(parsePlaylist(text));
   }
 
@@ -1009,7 +1027,7 @@ export class CliampApp {
   private openUrlPrompt(): void {
     this.overlay = "url";
     this.renderOverlay();
-    this.$<HTMLInputElement>("#url-input")?.focus();
+    queueMicrotask(() => this.$<HTMLInputElement>("#url-input")?.focus());
   }
 
   private openRadio(): void {
@@ -1138,11 +1156,11 @@ export class CliampApp {
   }
 
   private radioPlayableUrl(station: Station, raw?: RadioBrowserStation): { url: string | null; error: MessageKey | null } {
-    if (station.hls || (raw && (raw.hls === 1 || /\.m3u8(\?|$)/i.test(`${raw.url_resolved} ${raw.url}`)))) {
-      return { url: null, error: "radioHls" };
-    }
-    for (const candidate of station.urls) {
-      if (/\.m3u8(\?|$)/i.test(candidate)) return { url: null, error: "radioHls" };
+    const candidates = [
+      ...(raw ? [raw.url_resolved, raw.url] : []),
+      ...station.urls,
+    ].filter((url, index, list) => Boolean(url) && list.indexOf(url) === index);
+    for (const candidate of candidates) {
       const playable = playableStreamUrl(candidate);
       if (playable) return { url: playable, error: null };
       if (/^http:\/\//i.test(candidate) && location.protocol === "https:") {
@@ -1727,7 +1745,7 @@ export class CliampApp {
     if (row.kind === "builtin") return `${row.station.name}  ${this.stationGenre(row.station)}`;
     const bitrate = row.station.bitrate ? `${row.station.bitrate} ${this.tr("kbps")}` : "--";
     const playable = this.radioPlayableUrl(row.station);
-    const flag = playable.error === "radioHls" ? "  HLS" : playable.error ? "  !" : "";
+    const flag = row.station.hls ? "  HLS" : playable.error ? "  !" : "";
     return `${row.station.name}  ${this.tr("radioMeta", {
       country: row.station.country || "--",
       language: row.station.language || row.station.tags || "--",
@@ -1805,6 +1823,8 @@ export class CliampApp {
   private errorKey(error: string | null, fallback: MessageKey): MessageKey {
     if (error === "press-play") return "pressPlay";
     if (error === "timeout") return "timeout";
+    if (error === "hls") return "hlsError";
+    if (error === "hls-unsupported") return "hlsUnsupported";
     if (error === "failed") return fallback;
     return "playbackError";
   }
@@ -1868,6 +1888,15 @@ function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isHlsPlaylist(url: string, text: string, contentType: string): boolean {
+  if (/\.m3u8(\?|$)/i.test(url)) return true;
+  const type = contentType.toLowerCase();
+  if (type.includes("mpegurl") || type.includes("vnd.apple.mpegurl")) {
+    return /#EXT-X-/i.test(text);
+  }
+  return /#EXT-X-(STREAM-INF|TARGETDURATION|MEDIA-SEQUENCE)/i.test(text);
 }
 
 function hostLabel(url: string): string {

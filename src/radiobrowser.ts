@@ -87,7 +87,6 @@ export function playableStreamUrl(raw: string, pageProtocol = location.protocol)
     const url = new URL(raw.trim());
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     if (pageProtocol === "https:" && url.protocol === "http:") return null;
-    if (/\.m3u8(\?|$)/i.test(url.pathname + url.search)) return null;
     return url.toString();
   } catch {
     return null;

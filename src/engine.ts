@@ -1,3 +1,4 @@
+import type Hls from "hls.js";
 import { EQ_FREQS, clampGain } from "./eq";
 import type { EqState } from "./types";
 
@@ -41,6 +42,7 @@ export class AudioEngine {
   private connecting = false;
   private lastError: string | null = null;
   private events: EngineEvents;
+  private hls: Hls | null = null;
 
   constructor(host: HTMLElement, events: EngineEvents = {}) {
     this.host = host;
@@ -137,6 +139,7 @@ export class AudioEngine {
 
   stop(): void {
     this.generation += 1;
+    this.destroyHls();
     this.audio.pause();
     if (!this.live) {
       try {
@@ -164,6 +167,7 @@ export class AudioEngine {
 
     for (const url of urls) {
       if (token !== this.generation) return;
+      const hls = isHlsUrl(url);
 
       if (request.preferCors) {
         const corsResult = await this.trySource(url, true, true, token);
@@ -183,6 +187,8 @@ export class AudioEngine {
         if (direct === "ok" || direct === "aborted") return;
         lastFailure = direct;
       }
+
+      if (hls && lastFailure === "failed") lastFailure = "hls";
     }
 
     if (token !== this.generation) return;
@@ -199,11 +205,17 @@ export class AudioEngine {
   ): Promise<"ok" | "aborted" | string> {
     this.prepareElement(cors, webaudio);
     this.mode = webaudio ? "webaudio" : "direct";
-    this.audio.src = url;
-    this.audio.load();
+    const hls = isHlsUrl(url);
 
     try {
       await this.unlock();
+      if (hls) {
+        const attached = await this.attachHls(url);
+        if (!attached) return "hls-unsupported";
+      } else {
+        this.audio.src = url;
+        this.audio.load();
+      }
       if (webaudio) this.attachGraph();
       if (webaudio && !this.graphReady) {
         this.mode = "direct";
@@ -227,7 +239,8 @@ export class AudioEngine {
       }
       this.audio.pause();
       if (error instanceof Error && error.message.includes("timed out")) return "timeout";
-      return "failed";
+      if (error instanceof Error && error.message.startsWith("hls")) return error.message;
+      return hls ? "hls" : "failed";
     }
   }
 
@@ -263,7 +276,52 @@ export class AudioEngine {
     });
   }
 
+  private async attachHls(url: string): Promise<boolean> {
+    this.destroyHls();
+    if (canPlayNativeHls(this.audio)) {
+      this.audio.src = url;
+      this.audio.load();
+      return true;
+    }
+    const HlsCtor = (await import("hls.js")).default;
+    if (!HlsCtor.isSupported()) return false;
+    await new Promise<void>((resolve, reject) => {
+      const hls = new HlsCtor({ enableWorker: true });
+      this.hls = hls;
+      const timeout = window.setTimeout(() => {
+        cleanup();
+        reject(new Error("timeout"));
+      }, 14000);
+      const onParsed = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = (_event: string, data: { fatal?: boolean }) => {
+        if (!data.fatal) return;
+        cleanup();
+        reject(new Error("hls"));
+      };
+      const cleanup = () => {
+        window.clearTimeout(timeout);
+        hls.off(HlsCtor.Events.MANIFEST_PARSED, onParsed);
+        hls.off(HlsCtor.Events.ERROR, onError);
+      };
+      hls.on(HlsCtor.Events.MANIFEST_PARSED, onParsed);
+      hls.on(HlsCtor.Events.ERROR, onError);
+      hls.loadSource(url);
+      hls.attachMedia(this.audio);
+    });
+    return true;
+  }
+
+  private destroyHls(): void {
+    if (!this.hls) return;
+    this.hls.destroy();
+    this.hls = null;
+  }
+
   private prepareElement(cors: boolean, webaudio: boolean): void {
+    this.destroyHls();
     const needsFresh = this.captured || this.audio.crossOrigin === "anonymous" !== cors;
     if (needsFresh || (!webaudio && this.captured)) {
       this.replaceAudio(cors);
@@ -278,6 +336,7 @@ export class AudioEngine {
   }
 
   private replaceAudio(cors: boolean): void {
+    this.destroyHls();
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();
@@ -419,4 +478,17 @@ export class AudioEngine {
 
 function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
+}
+
+function isHlsUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return /\.m3u8(\?|$)/i.test(`${parsed.pathname}${parsed.search}`);
+  } catch {
+    return /\.m3u8(\?|$)/i.test(url);
+  }
+}
+
+function canPlayNativeHls(audio: HTMLAudioElement): boolean {
+  return audio.canPlayType("application/vnd.apple.mpegurl") !== "" || audio.canPlayType("application/x-mpegURL") !== "";
 }

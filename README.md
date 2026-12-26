@@ -14,8 +14,9 @@ Repository: [https://github.com/lizipan1999/cliamp-web](https://github.com/lizip
 - **Keyboard-first, touch-friendly.** `Tab` cycles Playlist → Source → Volume → EQ → Shuffle → Repeat → Speed. Every row, pill, EQ band, and hint is also clickable.
 - **Bilingual interface.** On first visit, any `zh-*` entry in `navigator.languages` / `navigator.language` opens Simplified Chinese; otherwise the player opens in English. Press `L` or `[中/EN]` to toggle. The manual choice is saved in `localStorage`.
 - **Built-in stations.** HTTPS streams for SomaFM Groove Salad, Drone Zone, Space Station Soma, DEF CON Radio, Lush, Vaporwaves, and Suburbs of Goa, plus freeCodeCamp Code Radio.
-- **Radio Browser.** Press `R` to search the public [Radio Browser](https://www.radio-browser.info/) directory by name, country, and language. Play HTTPS MP3/AAC streams, or save a station with `*` / `b`. HLS-only `.m3u8` stations are listed but not played.
-- **Custom streams and playlists.** Press `u` to add a stream URL or `.m3u` / `.pls` address. Custom stations and favorites stay in `localStorage`.
+- **Radio Browser.** Press `R` to search the public [Radio Browser](https://www.radio-browser.info/) directory by name, country, and language. Play HTTPS MP3/AAC streams and HLS `.m3u8` stations, or save a station with `*` / `b`.
+- **HLS playback.** Safari and some mobile browsers play HLS natively. Other browsers use hls.js. Custom `.m3u8` URLs work the same way. If an HLS stream fails, the status line shows a bilingual error.
+- **Custom streams and playlists.** Press `u` to add a stream URL, an `.m3u8` HLS address, or an `.m3u` / `.pls` playlist. Custom stations and favorites stay in `localStorage`.
 - **Local files and queue.** Press `o` or drag files onto the terminal. Supports MP3, FLAC, WAV, OGG, M4A, Opus, and WebM.
 - **Web Audio engine.** A real 10-band equalizer from 60 Hz to 16 kHz, FFT visualizer, and automatic fallback when a radio stream blocks CORS.
 - **Five themes.** Tokyo Night, Classic Winamp, Catppuccin Mocha, Gruvbox Dark, and Nord. Press `t` for the theme picker with live preview.
@@ -98,7 +99,7 @@ npm run preview
 
 ## Radio credit
 
-SomaFM streams are for personal listening. See [SomaFM](https://somafm.com/) and [freeCodeCamp Code Radio](https://coderadio.freecodecamp.org/). The directory search uses the public [Radio Browser](https://www.radio-browser.info/) API. Station audio is played from those services; this project does not host the broadcasts. HLS (`.m3u8`) streams are not supported.
+SomaFM streams are for personal listening. See [SomaFM](https://somafm.com/) and [freeCodeCamp Code Radio](https://coderadio.freecodecamp.org/). The directory search uses the public [Radio Browser](https://www.radio-browser.info/) API. Station audio is played from those services; this project does not host the broadcasts. HLS (`.m3u8`) streams play natively where the browser supports them, and through hls.js elsewhere.
 
 ## License
 
@@ -120,8 +121,9 @@ CLIAMP Web 是一款铺满浏览器窗口的终端音乐播放器。打开页面
 - **键盘优先，也可触控。** `Tab` 按 播放列表 → 音源 → 音量 → 均衡 → 随机 → 循环 → 速度 切换焦点。每一行、每个选项、每段均衡和底部提示都可以点击。
 - **中英双语。** 首次访问时，只要 `navigator.languages` / `navigator.language` 里有以 `zh` 开头的语言，就默认简体中文，否则默认英文。按 `L` 或 `[中/EN]` 切换，手动选择保存在 `localStorage`。
 - **内置电台。** 通过 HTTPS 播放 SomaFM 的 Groove Salad、Drone Zone、Space Station Soma、DEF CON Radio、Lush、Vaporwaves、Suburbs of Goa，以及 freeCodeCamp Code Radio。
-- **Radio Browser。** 按 `R` 打开公共目录 [Radio Browser](https://www.radio-browser.info/)，可按名称、国家和语言搜索。可播放 HTTPS 的 MP3/AAC 电台，并用 `*` / `b` 保存。只有 HLS（`.m3u8`）的电台会列出，但不会播放。
-- **自定义音频流和播放列表。** 按 `u` 添加音频流地址或 `.m3u` / `.pls`。自定义电台和收藏保存在 `localStorage`。
+- **Radio Browser。** 按 `R` 打开公共目录 [Radio Browser](https://www.radio-browser.info/)，可按名称、国家和语言搜索。可播放 HTTPS 的 MP3/AAC 电台和 HLS `.m3u8` 电台，并用 `*` / `b` 保存。
+- **HLS 播放。** Safari 和部分手机浏览器可原生播放 HLS，其他浏览器使用 hls.js。自定义 `.m3u8` 地址同样可以播放。如果 HLS 失败，状态栏会显示中英双语错误。
+- **自定义音频流和播放列表。** 按 `u` 添加音频流地址、`.m3u8` HLS 地址或 `.m3u` / `.pls` 播放列表。自定义电台和收藏保存在 `localStorage`。
 - **本地文件和队列。** 按 `o` 或把文件拖进终端窗口。支持 MP3、FLAC、WAV、OGG、M4A、Opus、WebM。
 - **Web Audio 引擎。** 真正的 10 段均衡器（60 Hz 到 16 kHz）、FFT 可视化；电台不允许 CORS 时会自动回退，保证仍能出声。
 - **五套主题。** 东京夜、经典 Winamp、Catppuccin 摩卡、Gruvbox 深色、Nord。按 `t` 打开主题选择，移动光标即可预览。
@@ -204,7 +206,7 @@ npm run preview
 
 ## 电台说明
 
-SomaFM 音频流仅供个人收听。参见 [SomaFM](https://somafm.com/) 和 [freeCodeCamp Code Radio](https://coderadio.freecodecamp.org/)。目录搜索使用公共的 [Radio Browser](https://www.radio-browser.info/) API。电台音频由这些服务提供，本项目不托管广播内容。不支持 HLS（`.m3u8`）音频流。
+SomaFM 音频流仅供个人收听。参见 [SomaFM](https://somafm.com/) 和 [freeCodeCamp Code Radio](https://coderadio.freecodecamp.org/)。目录搜索使用公共的 [Radio Browser](https://www.radio-browser.info/) API。电台音频由这些服务提供，本项目不托管广播内容。HLS（`.m3u8`）音频流在浏览器支持时原生播放，否则通过 hls.js 播放。
 
 ## 许可证
 
