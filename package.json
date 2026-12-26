@@ -1,0 +1,25 @@
+{
+  "name": "cliamp-web",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cliamp-inspired retro browser music player with radio, local files, EQ, and a bilingual UI.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lizipan1999/cliamp-web"
+  },
+  "homepage": "https://github.com/lizipan1999/cliamp-web",
+  "bugs": {
+    "url": "https://github.com/lizipan1999/cliamp-web/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  }
+}

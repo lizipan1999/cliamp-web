@@ -1,0 +1,93 @@
+import type { Station } from "./types";
+
+function soma(mount: string): string[] {
+  return [
+    `https://ice5.somafm.com/${mount}-128-mp3`,
+    `https://ice6.somafm.com/${mount}-128-mp3`,
+    `https://ice4.somafm.com/${mount}-128-mp3`,
+    `https://ice2.somafm.com/${mount}-128-mp3`,
+  ];
+}
+
+export const BUILTIN_STATIONS: Station[] = [
+  {
+    id: "soma-groovesalad",
+    name: "Groove Salad",
+    genre: "Ambient / downtempo",
+    genreKey: "genreGroovesalad",
+    urls: soma("groovesalad"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/groovesalad/",
+  },
+  {
+    id: "soma-dronezone",
+    name: "Drone Zone",
+    genre: "Ambient / drone",
+    genreKey: "genreDronezone",
+    urls: soma("dronezone"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/dronezone/",
+  },
+  {
+    id: "soma-spacestation",
+    name: "Space Station Soma",
+    genre: "Space electronica",
+    genreKey: "genreSpacestation",
+    urls: soma("spacestation"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/spacestation/",
+  },
+  {
+    id: "soma-defcon",
+    name: "DEF CON Radio",
+    genre: "Electronic / hacking",
+    genreKey: "genreDefcon",
+    urls: soma("defcon"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/defcon/",
+  },
+  {
+    id: "soma-lush",
+    name: "Lush",
+    genre: "Vocal electronica",
+    genreKey: "genreLush",
+    urls: soma("lush"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/lush/",
+  },
+  {
+    id: "soma-vaporwaves",
+    name: "Vaporwaves",
+    genre: "Vaporwave",
+    genreKey: "genreVaporwaves",
+    urls: soma("vaporwaves"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/vaporwaves/",
+  },
+  {
+    id: "soma-suburbsofgoa",
+    name: "Suburbs of Goa",
+    genre: "World / Asian beats",
+    genreKey: "genreSuburbsofgoa",
+    urls: soma("suburbsofgoa"),
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://somafm.com/suburbsofgoa/",
+  },
+  {
+    id: "fcc-coderadio",
+    name: "freeCodeCamp Code Radio",
+    genre: "Focus / instrumental",
+    genreKey: "genreCoderadio",
+    urls: ["https://coderadio-admin-v2.freecodecamp.org/listen/coderadio/radio.mp3"],
+    bitrate: 128,
+    builtin: true,
+    homepage: "https://coderadio.freecodecamp.org/",
+  },
+];

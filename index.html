@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a1b26" />
+    <meta name="description" content="CLIAMP — a retro terminal music player that plays internet radio and local audio in the browser." />
+    <title>CLIAMP</title>
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("cliamp.theme") || "tokyo-night";
+          document.documentElement.setAttribute("data-theme", theme);
+          var savedLang = localStorage.getItem("cliamp.lang");
+          var browserLang = (navigator.language || "").toLowerCase();
+          var lang = savedLang === "zh" || savedLang === "en" ? savedLang : (browserLang.indexOf("zh") === 0 ? "zh" : "en");
+          document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "tokyo-night");
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
