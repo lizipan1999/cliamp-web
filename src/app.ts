@@ -12,6 +12,13 @@ import {
   type MessageKey,
 } from "./i18n";
 import { looksLikePlaylist, parsePlaylist, safeHttpUrl } from "./playlists";
+import {
+  clickRadioBrowser,
+  playableStreamUrl,
+  searchRadioBrowser,
+  toStation,
+  type RadioBrowserStation,
+} from "./radiobrowser";
 import { BUILTIN_STATIONS } from "./stations";
 import { loadState, saveState } from "./storage";
 import { THEMES } from "./themes";
@@ -63,6 +70,13 @@ export class CliampApp {
   private fullViz = false;
   private themeBeforePicker: ThemeId = this.state.theme;
   private vizBeforePicker: VizMode = this.state.viz;
+  private radioName = "";
+  private radioCountry = "";
+  private radioLanguage = "";
+  private radioResults: RadioBrowserStation[] = [];
+  private radioLoading = false;
+  private radioError: MessageKey | null = null;
+  private radioSearchToken = 0;
   private statusMessage: { key: MessageKey; vars?: Record<string, string | number> } = { key: "welcome" };
 
   constructor(root: HTMLElement) {
@@ -446,7 +460,11 @@ export class CliampApp {
     }
     if (key === "/" && this.overlay !== "help") {
       event.preventDefault();
-      this.$<HTMLInputElement>("#overlay-filter")?.focus();
+      this.$<HTMLInputElement>(this.overlay === "radio" ? "#radio-name" : "#overlay-filter")?.focus();
+      return;
+    }
+    if (this.overlay === "radio" && (key === "*" || key === "b")) {
+      this.favoriteRadioCursor();
       return;
     }
     const count = this.overlayCount();
@@ -999,6 +1017,7 @@ export class CliampApp {
     this.overlayCursor = 0;
     this.overlayQuery = "";
     this.renderOverlay();
+    if (this.radioResults.length === 0 && !this.radioLoading) void this.loadRadioDirectory();
   }
 
   private openThemePicker(): void {
@@ -1057,7 +1076,7 @@ export class CliampApp {
 
   private overlayCount(): number {
     if (this.overlay === "theme") return this.filteredThemes().length;
-    if (this.overlay === "radio") return this.filteredRadio().length;
+    if (this.overlay === "radio") return this.radioRows().length;
     if (this.overlay === "viz") return VIZ_MODES.length;
     return 0;
   }
@@ -1093,13 +1112,7 @@ export class CliampApp {
       return;
     }
     if (this.overlay === "radio") {
-      const station = this.filteredRadio()[this.overlayCursor];
-      this.closeOverlay(false);
-      if (station) {
-        this.state.sourcePill = "radio";
-        this.persist();
-        void this.playStation(station.id);
-      }
+      void this.playRadioCursor();
     }
   }
 
@@ -1108,12 +1121,124 @@ export class CliampApp {
     return THEMES.filter((theme) => !q || `${theme.label} ${this.tr(themeKey(theme.id))}`.toLowerCase().includes(q));
   }
 
-  private filteredRadio(): Station[] {
-    const q = this.overlayQuery.trim().toLowerCase();
-    return BUILTIN_STATIONS.filter((station) => {
+  private radioRows(): { kind: "builtin" | "directory"; station: Station; raw?: RadioBrowserStation }[] {
+    const q = this.radioName.trim().toLowerCase();
+    const builtins = BUILTIN_STATIONS.filter((station) => {
+      if (this.radioCountry.trim() || this.radioLanguage.trim()) return false;
       if (!q) return true;
       return `${station.name} ${station.genre} ${this.stationGenre(station)}`.toLowerCase().includes(q);
-    });
+    }).map((station) => ({ kind: "builtin" as const, station }));
+    const directory = this.radioResults
+      .map((raw) => {
+        const station = toStation(raw);
+        return station ? { kind: "directory" as const, station, raw } : null;
+      })
+      .filter((row): row is { kind: "directory"; station: Station; raw: RadioBrowserStation } => row !== null);
+    return [...builtins, ...directory];
+  }
+
+  private radioPlayableUrl(station: Station, raw?: RadioBrowserStation): { url: string | null; error: MessageKey | null } {
+    if (station.hls || (raw && (raw.hls === 1 || /\.m3u8(\?|$)/i.test(`${raw.url_resolved} ${raw.url}`)))) {
+      return { url: null, error: "radioHls" };
+    }
+    for (const candidate of station.urls) {
+      if (/\.m3u8(\?|$)/i.test(candidate)) return { url: null, error: "radioHls" };
+      const playable = playableStreamUrl(candidate);
+      if (playable) return { url: playable, error: null };
+      if (/^http:\/\//i.test(candidate) && location.protocol === "https:") {
+        return { url: null, error: "radioHttpOnly" };
+      }
+    }
+    return { url: null, error: "radioUnplayable" };
+  }
+
+  private async loadRadioDirectory(): Promise<void> {
+    const token = ++this.radioSearchToken;
+    this.radioLoading = true;
+    this.radioError = null;
+    this.renderOverlay();
+    try {
+      const results = await searchRadioBrowser({
+        name: this.radioName,
+        country: this.radioCountry,
+        language: this.radioLanguage,
+        limit: 40,
+      });
+      if (token !== this.radioSearchToken) return;
+      this.radioResults = results;
+      this.overlayCursor = 0;
+    } catch {
+      if (token !== this.radioSearchToken) return;
+      this.radioResults = [];
+      this.radioError = "radioLoadFailed";
+    } finally {
+      if (token === this.radioSearchToken) {
+        this.radioLoading = false;
+        if (this.overlay === "radio") this.renderOverlay();
+      }
+    }
+  }
+
+  private rememberRadioStation(station: Station, url: string): Station {
+    const saved: Station = { ...station, urls: [url, ...station.urls.filter((item) => item !== url)] };
+    const index = this.state.customStations.findIndex((item) => item.id === saved.id);
+    if (index >= 0) this.state.customStations[index] = saved;
+    else this.state.customStations.push(saved);
+    this.stations = this.composeStations();
+    this.persist();
+    return saved;
+  }
+
+  private async playRadioCursor(): Promise<void> {
+    const row = this.radioRows()[this.overlayCursor];
+    if (!row) return;
+    if (row.kind === "builtin") {
+      this.closeOverlay(false);
+      this.state.sourcePill = "radio";
+      this.persist();
+      await this.playStation(row.station.id);
+      return;
+    }
+    let station = row.station;
+    if (station.radioBrowserUuid) {
+      const clicked = await clickRadioBrowser(station.radioBrowserUuid);
+      if (clicked?.url_resolved) {
+        station = { ...station, urls: [clicked.url_resolved, ...station.urls.filter((url) => url !== clicked.url_resolved)] };
+      }
+    }
+    const playable = this.radioPlayableUrl(station, row.raw);
+    if (!playable.url) {
+      this.radioError = playable.error;
+      this.setStatus(playable.error ?? "radioUnplayable");
+      this.renderOverlay();
+      return;
+    }
+    const saved = this.rememberRadioStation(station, playable.url);
+    this.closeOverlay(false);
+    this.state.sourcePill = "custom";
+    this.persist();
+    await this.playStation(saved.id);
+  }
+
+  private favoriteRadioCursor(): void {
+    const row = this.radioRows()[this.overlayCursor];
+    if (!row) return;
+    if (row.kind === "builtin") {
+      this.toggleFavorite(row.station.id);
+      this.renderOverlay();
+      return;
+    }
+    const playable = this.radioPlayableUrl(row.station, row.raw);
+    if (!playable.url) {
+      this.radioError = playable.error;
+      this.setStatus(playable.error ?? "radioUnplayable");
+      this.renderOverlay();
+      return;
+    }
+    const saved = this.rememberRadioStation(row.station, playable.url);
+    if (!this.state.favorites.includes(saved.id)) this.toggleFavorite(saved.id);
+    this.setStatus("radioSaved", { name: saved.name });
+    this.renderOverlay();
   }
 
   private moveCursor(delta: number): void {
@@ -1416,6 +1541,7 @@ export class CliampApp {
             ["o", "helpFiles"],
             ["u", "helpUrl"],
             ["R", "helpRadio"],
+            ["*  b", "helpRadioFav"],
             ["t", "helpTheme"],
             ["v", "helpViz"],
             ["Ctrl+V", "helpVizPick"],
@@ -1474,11 +1600,13 @@ export class CliampApp {
     const title =
       this.overlay === "theme" ? this.tr("themePicker") : this.overlay === "viz" ? this.tr("vizPicker") : this.tr("radioBrowser");
     card.innerHTML = `<h2>${title}</h2>`;
-    if (this.overlay !== "viz") {
+    if (this.overlay === "radio") {
+      this.renderRadioForm(card);
+    } else if (this.overlay !== "viz") {
       const filter = document.createElement("input");
       filter.id = "overlay-filter";
       filter.type = "search";
-      filter.placeholder = this.overlay === "theme" ? this.tr("filterTheme") : this.tr("filterRadio");
+      filter.placeholder = this.tr("filterTheme");
       filter.value = this.overlayQuery;
       filter.addEventListener("input", () => {
         this.overlayQuery = filter.value;
@@ -1490,29 +1618,122 @@ export class CliampApp {
       card.append(filter);
     }
 
-    const rows =
-      this.overlay === "theme"
-        ? this.filteredThemes().map((theme) => this.tr(themeKey(theme.id)))
-        : this.overlay === "viz"
-          ? VIZ_MODES.map((mode) => this.tr(vizKey(mode)))
-          : this.filteredRadio().map((station) => `${station.name}  ${this.stationGenre(station)}`);
-    rows.forEach((label, index) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "overlay-row";
-      button.classList.toggle("cursor", index === this.overlayCursor);
-      button.textContent = `${index === this.overlayCursor ? "▶" : " "} ${label}`;
-      button.addEventListener("click", () => {
-        this.overlayCursor = index;
-        this.previewOverlay();
-        this.confirmOverlay();
+    if (this.overlay === "radio") {
+      this.renderRadioRows(card);
+    } else {
+      const rows =
+        this.overlay === "theme"
+          ? this.filteredThemes().map((theme) => this.tr(themeKey(theme.id)))
+          : VIZ_MODES.map((mode) => this.tr(vizKey(mode)));
+      rows.forEach((label, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "overlay-row";
+        button.classList.toggle("cursor", index === this.overlayCursor);
+        button.textContent = `${index === this.overlayCursor ? "▶" : " "} ${label}`;
+        button.addEventListener("click", () => {
+          this.overlayCursor = index;
+          this.previewOverlay();
+          this.confirmOverlay();
+        });
+        card.append(button);
       });
-      card.append(button);
-    });
+    }
     const hint = document.createElement("p");
     hint.className = "dim";
     hint.textContent = `${this.tr("confirm")} · ${this.tr("cancel")}`;
     card.append(hint);
+  }
+
+  private renderRadioForm(card: HTMLElement): void {
+    const form = document.createElement("form");
+    form.className = "radio-form";
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.radioName = this.$<HTMLInputElement>("#radio-name").value;
+      this.radioCountry = this.$<HTMLInputElement>("#radio-country").value;
+      this.radioLanguage = this.$<HTMLInputElement>("#radio-language").value;
+      void this.loadRadioDirectory();
+    });
+    const name = document.createElement("input");
+    name.id = "radio-name";
+    name.type = "search";
+    name.placeholder = this.tr("radioSearchName");
+    name.value = this.radioName;
+    const country = document.createElement("input");
+    country.id = "radio-country";
+    country.type = "search";
+    country.placeholder = this.tr("radioCountry");
+    country.value = this.radioCountry;
+    const language = document.createElement("input");
+    language.id = "radio-language";
+    language.type = "search";
+    language.placeholder = this.tr("radioLanguage");
+    language.value = this.radioLanguage;
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "hint";
+    submit.textContent = this.tr("radioSearch");
+    form.append(name, country, language, submit);
+    card.append(form);
+    if (this.radioLoading) {
+      const loading = document.createElement("p");
+      loading.className = "dim";
+      loading.id = "radio-status";
+      loading.textContent = this.tr("radioSearching");
+      card.append(loading);
+    } else if (this.radioError) {
+      const error = document.createElement("p");
+      error.className = "danger";
+      error.id = "radio-status";
+      error.textContent = this.tr(this.radioError);
+      card.append(error);
+    }
+  }
+
+  private renderRadioRows(card: HTMLElement): void {
+    const rows = this.radioRows();
+    if (!this.radioLoading && rows.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "dim";
+      empty.textContent = this.tr("radioNoResults");
+      card.append(empty);
+      return;
+    }
+    let lastKind: "builtin" | "directory" | null = null;
+    rows.forEach((row, index) => {
+      if (row.kind !== lastKind) {
+        const heading = document.createElement("div");
+        heading.className = "overlay-group";
+        heading.innerHTML = `<strong>${this.tr(row.kind === "builtin" ? "radioBuiltin" : "radioDirectory")}</strong>`;
+        card.append(heading);
+        lastKind = row.kind;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "overlay-row";
+      button.classList.toggle("cursor", index === this.overlayCursor);
+      const fav = this.state.favorites.includes(row.station.id) ? "★" : " ";
+      button.textContent = `${index === this.overlayCursor ? "▶" : " "} ${fav} ${this.radioRowLabel(row)}`;
+      button.addEventListener("click", () => {
+        this.overlayCursor = index;
+        void this.playRadioCursor();
+      });
+      card.append(button);
+    });
+  }
+
+  private radioRowLabel(row: { kind: "builtin" | "directory"; station: Station }): string {
+    if (row.kind === "builtin") return `${row.station.name}  ${this.stationGenre(row.station)}`;
+    const bitrate = row.station.bitrate ? `${row.station.bitrate} ${this.tr("kbps")}` : "--";
+    const playable = this.radioPlayableUrl(row.station);
+    const flag = playable.error === "radioHls" ? "  HLS" : playable.error ? "  !" : "";
+    return `${row.station.name}  ${this.tr("radioMeta", {
+      country: row.station.country || "--",
+      language: row.station.language || row.station.tags || "--",
+      codec: row.station.codec || "--",
+      bitrate,
+    })}${flag}`;
   }
 
   private renderTransport(): void {

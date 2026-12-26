@@ -252,6 +252,17 @@ button { cursor: pointer; }
   color: var(--fg);
 }
 
+.radio-form {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr auto;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+@media (max-width: 860px) {
+  .radio-form { grid-template-columns: 1fr; }
+}
+
 .hintbar {
   display: flex;
   flex-wrap: wrap;

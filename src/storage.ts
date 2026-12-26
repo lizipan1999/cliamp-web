@@ -70,6 +70,12 @@ function sanitizeStation(value: unknown): Station | null {
     bitrate: typeof station.bitrate === "number" ? station.bitrate : 0,
     builtin: false,
     homepage: typeof station.homepage === "string" ? station.homepage : undefined,
+    country: typeof station.country === "string" ? station.country.slice(0, 80) : undefined,
+    language: typeof station.language === "string" ? station.language.slice(0, 80) : undefined,
+    tags: typeof station.tags === "string" ? station.tags.slice(0, 160) : undefined,
+    codec: typeof station.codec === "string" ? station.codec.slice(0, 24) : undefined,
+    hls: Boolean(station.hls),
+    radioBrowserUuid: typeof station.radioBrowserUuid === "string" ? station.radioBrowserUuid : undefined,
   };
 }
 

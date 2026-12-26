@@ -37,6 +37,12 @@ export interface Station {
   bitrate: number;
   builtin: boolean;
   homepage?: string;
+  country?: string;
+  language?: string;
+  tags?: string;
+  codec?: string;
+  hls?: boolean;
+  radioBrowserUuid?: string;
 }
 
 export interface LocalTrack {
